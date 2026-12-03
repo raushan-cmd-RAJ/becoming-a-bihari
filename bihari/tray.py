@@ -29,6 +29,8 @@ IDM_REFRESH_MEMES = 1005
 IDM_QUIT = 1006
 IDM_TRACK_VIHARA = 1007
 IDM_TRACK_BIHARI = 1008
+IDM_OPEN_JOURNAL = 1009
+IDM_OPEN_ATLAS = 1010
 
 
 def ensure_default_desktop():
@@ -98,6 +100,8 @@ class SystemTray:
         on_open_memes: Callable,
         on_refresh_memes: Optional[Callable] = None,
         on_test_meme: Optional[Callable] = None,
+        on_open_journal: Optional[Callable] = None,
+        on_open_atlas: Optional[Callable] = None,
         on_toggle_track: Optional[Callable[[str], None]] = None,
         brand_track: str = "vihara",
     ):
@@ -107,6 +111,8 @@ class SystemTray:
         self.on_open_memes = on_open_memes
         self.on_refresh_memes = on_refresh_memes
         self.on_test_meme = on_test_meme
+        self.on_open_journal = on_open_journal
+        self.on_open_atlas = on_open_atlas
         self.on_toggle_track = on_toggle_track
         self.brand_track = brand_track
 
@@ -239,6 +245,20 @@ class SystemTray:
                 menu, win32con.MF_STRING, IDM_REFRESH_MEMES, "Fetch / Refresh Memes"
             )
 
+        if self.on_open_journal or self.on_open_atlas:
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+            if self.on_open_journal:
+                win32gui.AppendMenu(
+                    menu, win32con.MF_STRING, IDM_OPEN_JOURNAL, "Open Vibe Journal"
+                )
+            if self.on_open_atlas:
+                win32gui.AppendMenu(
+                    menu,
+                    win32con.MF_STRING,
+                    IDM_OPEN_ATLAS,
+                    "Find a Quiet Corner (Atlas)",
+                )
+
         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
         win32gui.AppendMenu(menu, win32con.MF_STRING, IDM_QUIT, "Quit")
 
@@ -266,6 +286,10 @@ class SystemTray:
             self.on_test_meme()
         elif cmd == IDM_REFRESH_MEMES and self.on_refresh_memes:
             self.on_refresh_memes()
+        elif cmd == IDM_OPEN_JOURNAL and self.on_open_journal:
+            self.on_open_journal()
+        elif cmd == IDM_OPEN_ATLAS and self.on_open_atlas:
+            self.on_open_atlas()
         elif cmd == IDM_QUIT:
             self.on_quit()
 

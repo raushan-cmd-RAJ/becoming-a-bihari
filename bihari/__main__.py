@@ -390,6 +390,22 @@ def main():
         label = get_reflection(chosen_vibe, context=test_ctx, brand_track="vihara")
         root.after(0, lambda l=label, v=chosen_vibe: overlay.show(None, l, vibe=v, brand_track="vihara"))
 
+    def handle_open_journal():
+        import webbrowser
+
+        url = config.get("suite", {}).get(
+            "journal_url", "https://vibe-journal-lemon.vercel.app/"
+        )
+        webbrowser.open(url)
+
+    def handle_open_atlas():
+        import webbrowser
+
+        url = config.get("suite", {}).get(
+            "atlas_url", "https://vihara-drift.vercel.app/atlas"
+        )
+        webbrowser.open(url)
+
     tray = SystemTray(
         on_pause=handle_pause,
         on_resume=handle_resume,
@@ -397,6 +413,8 @@ def main():
         on_open_memes=handle_open_memes,
         on_refresh_memes=handle_refresh_memes,
         on_test_meme=handle_test_meme,
+        on_open_journal=handle_open_journal,
+        on_open_atlas=handle_open_atlas,
         brand_track="vihara",
     )
     tray_thread = threading.Thread(target=tray.run, name="SystemTray", daemon=True)

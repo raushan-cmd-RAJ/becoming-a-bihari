@@ -75,6 +75,10 @@ DEFAULTS: dict[str, Any] = {
         "enabled": True,
         "learning_rate": 0.03,
     },
+    "suite": {
+        "atlas_url": "https://vihara-drift.vercel.app/atlas",
+        "journal_url": "https://vibe-journal-lemon.vercel.app/",
+    },
 }
 
 
