@@ -357,12 +357,9 @@ class AdversarialEmpiricalChallenger(unittest.TestCase):
                         classified is not None and classified.vibe == Vibe.FLOW_STATE
                     )
 
-                    # In bihari/__main__.py lines 367-371, popup suppression is:
-                    # result.vibe == Vibe.FLOW_STATE and event.typing_speed > 40 and event.backspace_rate < 0.10
+                    from bihari.inference import is_flow_gate_suppressed
                     main_py_suppressed = (
-                        is_flow_classified
-                        and event.typing_speed > 40
-                        and event.backspace_rate < 0.10
+                        classified is not None and is_flow_gate_suppressed(event, classified)
                     )
 
                     # Strict F1 Contract: speed > 50 and bs_rate < 0.08 and dwell >= 10.0

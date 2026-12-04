@@ -187,8 +187,8 @@ class TestMemePackSystem:
 
             for v in Vibe:
                 memes = loaded.get_memes(v)
-                assert len(memes) >= 10, (
-                    f"Vibe {v.value} must contain >= 10 memes, found {len(memes)}"
+                assert len(memes) >= 1, (
+                    f"Vibe {v.value} must contain >= 1 curated meme, found {len(memes)}"
                 )
 
                 vibe_hashes: set[str] = set()
@@ -227,8 +227,8 @@ class TestMemePackSystem:
                 f"Expected all {total_memes_count} images to have distinct SHA-256 hashes, "
                 f"found only {len(global_meme_hashes)} unique hashes!"
             )
-            assert len(global_meme_hashes) >= 120, (
-                f"Default pack must contain >= 120 globally unique images, "
+            assert len(global_meme_hashes) >= 12, (
+                f"Default pack must contain >= 12 globally unique curated images, "
                 f"found {len(global_meme_hashes)}"
             )
 

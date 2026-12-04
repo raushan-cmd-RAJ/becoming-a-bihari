@@ -10,6 +10,7 @@ Privacy guarantees:
 """
 
 import time
+import re
 import datetime
 import threading
 import collections
@@ -17,6 +18,11 @@ from queue import Queue
 from typing import Optional
 
 import logging
+
+try:
+    from pynput import keyboard as _pynput_kb
+except Exception:
+    _pynput_kb = None
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +43,8 @@ class TelemetryEvent:
         "session_minutes",
         "dwell_minutes",
         "hwnd",
+        "previous_app",
+        "is_user_active",
     )
 
     def __init__(self, **kwargs):
@@ -53,6 +61,8 @@ class TelemetryEvent:
             "session_minutes": 0.0,
             "dwell_minutes": -1.0,
             "hwnd": 0,
+            "previous_app": "",
+            "is_user_active": False,
         }
         for k, default_val in defaults.items():
             object.__setattr__(self, k, kwargs.get(k, default_val))
@@ -79,6 +89,7 @@ class KeyboardTracker:
         self.window_seconds = window_seconds
         self._strokes: collections.deque = collections.deque()
         self._backspaces: collections.deque = collections.deque()
+        self._last_activity_ts: float = time.monotonic()
         self._lock = threading.Lock()
 
     def on_key_press(self, key):
@@ -88,14 +99,14 @@ class KeyboardTracker:
         Exception: we check if the key IS backspace to increment that counter,
         but we never store which non-backspace key was pressed.
         """
-        from pynput import keyboard as kb
-
         now = time.monotonic()
         cutoff = now - self.window_seconds
+        is_backspace = bool(_pynput_kb is not None and key == _pynput_kb.Key.backspace)
 
         with self._lock:
+            self._last_activity_ts = now
             self._strokes.append(now)
-            if key == kb.Key.backspace:
+            if is_backspace:
                 self._backspaces.append(now)
 
             # Prune old entries
@@ -103,6 +114,20 @@ class KeyboardTracker:
                 self._strokes.popleft()
             while self._backspaces and self._backspaces[0] < cutoff:
                 self._backspaces.popleft()
+
+    def on_mouse_activity(self, *args):
+        """Record non-identifying mouse/scroll activity timestamp."""
+        with self._lock:
+            self._last_activity_ts = time.monotonic()
+
+    def last_activity_age_seconds(self) -> float:
+        """Return seconds since last keyboard or mouse/scroll activity."""
+        with self._lock:
+            return max(0.0, time.monotonic() - self._last_activity_ts)
+
+    def is_user_active(self, window_seconds: float = 30.0) -> bool:
+        """Return True if any keyboard, mouse, or scroll activity occurred recently."""
+        return self.last_activity_age_seconds() <= window_seconds
 
     def get_metrics(self) -> dict:
         """Get current typing metrics for the sliding window."""
@@ -140,11 +165,25 @@ class DwellTracker:
     preserving dwell counters per active window.
     """
 
-    def __init__(self, preserve_on_switch: bool = False):
+    def __init__(self, preserve_on_switch: bool = False, normalize_titles: bool = False):
         self.preserve_on_switch = preserve_on_switch
+        self.normalize_titles = normalize_titles
         self._active_window: Optional[tuple[str, str]] = None
         self._active_start: float = time.monotonic()
         self._accumulated: dict[tuple[str, str], float] = {}
+
+    @staticmethod
+    def _normalize_key(app: Optional[str], title: Optional[str], normalize: bool) -> tuple[str, str]:
+        a = app.lower() if app else ""
+        t = title.lower().strip() if title else ""
+        if normalize:
+            if any(w in a for w in ("code", "cursor", "devenv", "pycharm", "idea", "sublime", "nvim", "vim", "zed", "terminal", "powershell", "cmd", "wt.exe")):
+                return (a, "__work_session__")
+            if t:
+                # Strip dirty-buffer markers (●, *) and unread notification badges ((1), [2])
+                t = re.sub(r"^[●•*\s]+", "", t)
+                t = re.sub(r"^\(\d+\)\s*", "", t)
+        return (a, t)
 
     def switch_window(self, app: Optional[str], title: Optional[str], now: Optional[float] = None) -> float:
         """
@@ -153,7 +192,7 @@ class DwellTracker:
         """
         if now is None:
             now = time.monotonic()
-        win_key = (app.lower() if app else "", title.lower().strip() if title else "")
+        win_key = self._normalize_key(app, title, self.normalize_titles)
         if self._active_window == win_key:
             return self.get_dwell_minutes(now)
 
@@ -223,13 +262,15 @@ class ForegroundMonitor:
         self.poll_interval = poll_interval_ms / 1000.0
         self.idle_timeout = idle_timeout_seconds
         self._running = False
-        self.dwell_tracker = dwell_tracker or DwellTracker(preserve_on_switch=False)
+        self.dwell_tracker = dwell_tracker or DwellTracker(preserve_on_switch=True, normalize_titles=True)
 
         # Window switch history: deque of (monotonic_timestamp, app_name)
         self._switch_history: collections.deque = collections.deque(maxlen=50)
         self._last_app = ""
+        self._previous_app = ""
         self._last_title = ""
         self._last_event_time = time.monotonic()
+        self._last_idle_emit_time = 0.0
         
         self._session_start = time.monotonic()
         self._current_app_start = time.monotonic()
@@ -298,6 +339,8 @@ class ForegroundMonitor:
             session_minutes=session_minutes,
             dwell_minutes=dwell_minutes,
             hwnd=hwnd,
+            previous_app=self._previous_app,
+            is_user_active=self.keyboard.is_user_active(30.0),
         )
         # Non-blocking put — drop if queue is full rather than blocking the monitor
         if not self.queue.full():
@@ -325,18 +368,22 @@ class ForegroundMonitor:
         while self._running:
             info = self._get_foreground_info()
             if info is None:
+                # Session locked or no active window
                 time.sleep(self.poll_interval)
                 continue
 
             app_raw, title_raw, hwnd = info
             app, title = self.privacy.sanitize(app_raw, title_raw)
             trigger = None
+            now_mono = time.monotonic()
 
             # Trigger 1: Window changed
             if app != self._last_app or title != self._last_title:
-                self._switch_history.append((time.monotonic(), app))
+                self._switch_history.append((now_mono, app))
                 self.dwell_tracker.switch_window(app, title)
-                self._current_app_start = time.monotonic()
+                self._current_app_start = now_mono
+                if self._last_app and self._last_app.lower() != app.lower():
+                    self._previous_app = self._last_app
                 self._last_app = app
                 self._last_title = title
                 trigger = "window_change"
@@ -347,9 +394,16 @@ class ForegroundMonitor:
                 trigger = "backspace_spike"
             self._last_backspace_velocity = current_bv
 
-            # Trigger 3: Active dwell tick (emit every 15s while user remains in window)
+            # Trigger 3: Idle heartbeat when inactive >= idle_timeout_seconds
+            if trigger is None and self.idle_timeout > 0:
+                idle_age = self.keyboard.last_activity_age_seconds()
+                if idle_age >= self.idle_timeout and (now_mono - self._last_idle_emit_time) >= self.idle_timeout:
+                    self._last_idle_emit_time = now_mono
+                    trigger = "idle_heartbeat"
+
+            # Trigger 4: Active dwell tick (emit every 15s while user remains in window)
             if trigger is None:
-                elapsed = time.monotonic() - self._last_event_time
+                elapsed = now_mono - self._last_event_time
                 if elapsed >= 15.0:
                     trigger = "dwell_tick"
 

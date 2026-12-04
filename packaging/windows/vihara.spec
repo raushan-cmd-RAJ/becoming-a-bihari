@@ -37,6 +37,9 @@ added_datas = [
     (str(PROJECT_ROOT / "memes"), "memes"),
     (str(PROJECT_ROOT / "bihari" / "models"), "bihari/models"),
 ]
+_default_pack = PROJECT_ROOT / "packs" / "default.lucidpack"
+if _default_pack.exists():
+    added_datas.append((str(_default_pack), "packs"))
 
 # 2. Hidden Imports for Platform and Dependencies
 hidden_imports = [

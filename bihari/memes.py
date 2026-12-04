@@ -11,10 +11,11 @@ import random
 import collections
 import logging
 import hashlib
+import math
 import re
 import time
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 
 from .inference import Vibe, VIBE_FOLDER_NAMES
 from .logger import extract_canonical_id
@@ -58,48 +59,67 @@ VIBE_AFFINITY_CLUSTERS: dict[Vibe, list[Vibe]] = {
     Vibe.GRINDING: [Vibe.FLOW_STATE, Vibe.MOUNTING_FRICTION],
 }
 
-# ── Strictly Incompatible Borrowing Pairs ──
-# Leisure, resting, and browsing must NEVER borrow technical syntax rage / software crash dumps.
+# ── Continuous VAD (Valence, Arousal, Dominance ∈ [-1, 1]^3) Anchors per Vibe ──
+VIBE_VAD_ANCHORS: dict[Vibe, tuple[float, float, float]] = {
+    Vibe.FLOW_STATE: (0.65, 0.35, 0.70),
+    Vibe.GRINDING: (0.10, 0.45, 0.40),
+    Vibe.BURNOUT_APPROACHING: (-0.55, -0.35, -0.60),
+    Vibe.SYNTAX_RAGE: (-0.70, 0.85, -0.55),
+    Vibe.HELP_SEEKING: (-0.25, 0.40, -0.25),
+    Vibe.MOUNTING_FRICTION: (-0.45, 0.60, -0.40),
+    Vibe.WANDERING: (0.05, -0.20, 0.10),
+    Vibe.LOST_IN_SCROLL: (-0.15, -0.45, -0.45),
+    Vibe.TAB_BUTTERFLY: (-0.20, 0.45, -0.30),
+    Vibe.STILLNESS: (0.25, -0.70, 0.25),
+    Vibe.MEETING_RECOVERY: (-0.30, -0.50, -0.20),
+    Vibe.AFTERNOON_DRIFT: (-0.10, -0.60, -0.15),
+}
+
+# ── Strictly Incompatible Borrowing Pairs (Symmetric) ──
+# Leisure, resting, and browsing must NEVER borrow technical syntax rage / help seeking,
+# and acute technical friction must NEVER borrow stillness, flow, or leisure states.
 INCOMPATIBLE_BORROWING: dict[Vibe, set[Vibe]] = {
-    Vibe.LOST_IN_SCROLL: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING},
-    Vibe.TAB_BUTTERFLY: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING},
-    Vibe.WANDERING: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING},
+    Vibe.LOST_IN_SCROLL: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING, Vibe.FLOW_STATE},
+    Vibe.TAB_BUTTERFLY: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING, Vibe.FLOW_STATE},
+    Vibe.WANDERING: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING, Vibe.FLOW_STATE},
     Vibe.STILLNESS: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING, Vibe.MOUNTING_FRICTION},
-    Vibe.AFTERNOON_DRIFT: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING},
-    Vibe.BURNOUT_APPROACHING: {Vibe.SYNTAX_RAGE},
-    Vibe.MEETING_RECOVERY: {Vibe.SYNTAX_RAGE},
+    Vibe.AFTERNOON_DRIFT: {Vibe.SYNTAX_RAGE, Vibe.HELP_SEEKING, Vibe.FLOW_STATE},
+    Vibe.BURNOUT_APPROACHING: {Vibe.SYNTAX_RAGE, Vibe.FLOW_STATE},
+    Vibe.MEETING_RECOVERY: {Vibe.SYNTAX_RAGE, Vibe.FLOW_STATE},
+    Vibe.SYNTAX_RAGE: {Vibe.STILLNESS, Vibe.FLOW_STATE, Vibe.LOST_IN_SCROLL, Vibe.TAB_BUTTERFLY, Vibe.WANDERING, Vibe.AFTERNOON_DRIFT, Vibe.MEETING_RECOVERY},
+    Vibe.HELP_SEEKING: {Vibe.STILLNESS, Vibe.FLOW_STATE, Vibe.LOST_IN_SCROLL, Vibe.TAB_BUTTERFLY, Vibe.WANDERING, Vibe.AFTERNOON_DRIFT, Vibe.MEETING_RECOVERY},
+    Vibe.FLOW_STATE: {Vibe.SYNTAX_RAGE, Vibe.LOST_IN_SCROLL, Vibe.TAB_BUTTERFLY, Vibe.WANDERING, Vibe.BURNOUT_APPROACHING, Vibe.MEETING_RECOVERY, Vibe.AFTERNOON_DRIFT},
 }
 
 
 MEME_README_TEXT = (
-    "=== Becoming a Bihari — Meme Library ===\n"
+    "=== Vihara — Visual Mirror Library ===\n"
     "\n"
-    "Drop your meme images (.jpg, .png, .gif, .webp) into the\n"
+    "Drop your visual reflection images (.jpg, .png, .gif, .webp) into the\n"
     "matching subfolder:\n"
     "\n"
-    "  🔥 Intensity:\n"
-    "    in-the-zone/          — when code flows effortlessly\n"
-    "    the-long-grind/       — hour after hour, still going\n"
-    "    running-on-fumes/     — gentle \"maybe take a break\" vibes\n"
+    "  Intensity:\n"
+    "    in-the-zone/          — steady, absorbed focus\n"
+    "    the-long-grind/       — sustained effort over time\n"
+    "    running-on-fumes/     — low energy after extended output\n"
     "\n"
-    "  😤 Frustration:\n"
-    "    fighting-the-code/    — backspace warfare, rewriting everything\n"
-    "    asking-the-internet/  — the sacred Stack Overflow pilgrimage\n"
-    "    mounting-friction/    — \"everything is fine\" energy\n"
+    "  Friction:\n"
+    "    fighting-the-code/    — repeated edits and high error friction\n"
+    "    asking-the-internet/  — searching for answers\n"
+    "    mounting-friction/    — rising resistance\n"
     "\n"
-    "  😴 Avoidance:\n"
-    "    just-wandering/       — scenic detour in thought\n"
-    "    lost-in-the-scroll/   — deep in the infinite feed\n"
-    "    tab-butterfly/        — 47 tabs, none of them right\n"
+    "  Scatter:\n"
+    "    just-wandering/       — unanchored attention\n"
+    "    lost-in-the-scroll/   — passive feed absorption\n"
+    "    tab-butterfly/        — rapid context switching\n"
     "\n"
-    "  ☕ Downtime:\n"
-    "    the-great-pause/      — away, being human\n"
-    "    post-meeting-recovery/ — survived another one\n"
-    "    afternoon-drift/      — post-lunch autopilot\n"
+    "  Downtime:\n"
+    "    the-great-pause/      — quiet stillness\n"
+    "    post-meeting-recovery/ — decompressing after a call\n"
+    "    afternoon-drift/      — low-energy midday drift\n"
     "\n"
-    "The tool shows a meme as a gentle mirror of your current\n"
-    "state — no judgments, just a laugh of recognition.\n"
-    "More memes = more variety!\n"
+    "The tool shows a meme as a neutral mirror of your present\n"
+    "state — no judgment, no entertainment.\n"
 )
 
 logger = logging.getLogger(__name__)
@@ -128,7 +148,9 @@ class MemeRetriever:
         pack_manager: Optional[Any] = None,
         never_repeat: bool = False,
         repeat_cooloff_days: float = 0.0,
-        max_seen_history_files: int = 10,
+        max_seen_history_files: int = 0,
+        embed_fn: Optional[Callable[[str], Any]] = None,
+        fit_threshold: float = 0.22,
     ):
         """
         Args:
@@ -138,7 +160,9 @@ class MemeRetriever:
             pack_manager: Optional PackManager instance for loaded .lucidpack memes.
             never_repeat: Strict zero-repeat mode — never show a meme twice within cooloff.
             repeat_cooloff_days: Days after which a seen meme can re-enter rotation (0 = permanent).
-            max_seen_history_files: Maximum seen meme images to retain on disk before auto-purging.
+            max_seen_history_files: Retained for config compatibility (0 = never delete local files).
+            embed_fn: Optional callable returning normalized embedding vector for semantic matching.
+            fit_threshold: Minimum dual-space score required before abstaining to text-only reflection.
         """
         self.meme_dir = Path(meme_dir)
         self.cooldown = cooldown_seconds
@@ -147,6 +171,8 @@ class MemeRetriever:
         self.history_db = Path(history_db) if history_db else None
         self.repeat_cooloff_days = repeat_cooloff_days
         self.max_seen_history_files = max_seen_history_files
+        self.embed_fn = embed_fn
+        self.fit_threshold = fit_threshold
 
         # Track lifetime seen IDs and content hashes
         self._seen_ids: set[str] = set()
@@ -155,6 +181,9 @@ class MemeRetriever:
         self._recent: collections.deque = collections.deque(maxlen=100)
         self._last_shown_time: float = 0
         self._last_shown_map: dict[str, float] = {}
+        self._meta_embed_cache: dict[str, Any] = {}
+        self._bandit_weights: dict[str, float] = {}
+        self.last_selected_metadata: Optional[dict[str, Any]] = None
 
         # Load lifetime seen history from SQLite if available
         if self.history_db and self.history_db.exists():
@@ -388,12 +417,13 @@ class MemeRetriever:
 
     def prune_seen_memes(self, max_retained: Optional[int] = None) -> int:
         """
-        Purge older seen meme images from local disk storage to prevent disk bloating,
-        while preserving their seen status in SQLite history and memory.
+        Purge older seen meme images from local disk storage only when max_retained > 0.
+        Default max_seen_history_files = 0 keeps curated pack/local assets intact on disk.
         """
         if max_retained is None:
             max_retained = self.max_seen_history_files
-
+        if not max_retained or max_retained <= 0:
+            return 0
         if not self.history_db or not self.history_db.exists():
             return 0
 
@@ -401,15 +431,16 @@ class MemeRetriever:
         try:
             import sqlite3
             conn = sqlite3.connect(str(self.history_db), timeout=2.0)
-            cursor = conn.cursor()
-            cursor.execute("SELECT filename FROM seen_memes ORDER BY shown_at DESC")
-            seen_filenames = [row[0] for row in cursor.fetchall() if row[0] and isinstance(row[0], str)]
-            conn.close()
+            try:
+                cursor = conn.cursor()
+                cursor.execute("SELECT filename FROM seen_memes ORDER BY shown_at DESC")
+                seen_filenames = [row[0] for row in cursor.fetchall() if row[0] and isinstance(row[0], str)]
+            finally:
+                conn.close()
 
             if len(seen_filenames) <= max_retained:
                 return 0
 
-            # Most recent N filenames are preserved on disk
             keep_set = {f.lower() for f in seen_filenames[:max_retained] if f}
             candidates_to_purge = {f.lower() for f in seen_filenames[max_retained:] if f}
 
@@ -432,18 +463,151 @@ class MemeRetriever:
 
         return purged
 
-    def get_meme(self, vibe: Vibe, current_time: float, cooldown: Optional[float] = None) -> Optional[Path]:
+    def record_feedback(self, meme_path: Optional[Union[str, Path]], reward: float) -> None:
         """
-        Select a random meme for the given vibe.
+        Update implicit bandit preference weights from non-intrusive user signals
+        (e.g., rapid dismiss <1s -> -1.0, hover/dwell -> +0.8).
+        """
+        if not meme_path:
+            return
+        name = Path(meme_path).name.lower()
+        cid = extract_canonical_id(name).lower()
+        prev = self._bandit_weights.get(cid, 0.0)
+        # Bounded EMA update in [-0.5, +0.5]
+        updated = max(-0.5, min(0.5, 0.7 * prev + 0.3 * float(reward)))
+        self._bandit_weights[cid] = updated
+
+    def _is_tone_safe(self, meta: Optional[dict[str, Any]]) -> bool:
+        """Enforce non-judgmental / non-entertainment gate on annotated pack assets."""
+        if not meta:
+            return True
+        tone = meta.get("tone_scores")
+        if not isinstance(tone, dict):
+            return True
+        if float(tone.get("judgment_risk", 0.0)) > 0.35:
+            return False
+        if float(tone.get("entertainment_noise", 0.0)) > 0.45:
+            return False
+        if float(tone.get("neutrality", 1.0)) < 0.50:
+            return False
+        return True
+
+    def _score_candidate(
+        self,
+        candidate: Path,
+        meta: Optional[dict[str, Any]],
+        target_vad: tuple[float, float, float],
+        query_vec: Any,
+        query_tokens: Optional[set[str]] = None,
+    ) -> tuple[float, bool]:
+        """
+        Score a candidate meme using VAD proximity, MiniLM mirror_description similarity,
+        situational token overlap, and implicit bandit preference. Returns (score, has_rich_metadata).
+        """
+        has_rich = False
+        score_parts: list[float] = []
+
+        if meta and isinstance(meta.get("vad"), dict):
+            has_rich = True
+            mv = meta["vad"]
+            av = (
+                float(mv.get("valence", target_vad[0])),
+                float(mv.get("arousal", target_vad[1])),
+                float(mv.get("dominance", target_vad[2])),
+            )
+            dist = math.sqrt(
+                (target_vad[0] - av[0]) ** 2
+                + (target_vad[1] - av[1]) ** 2
+                + (target_vad[2] - av[2]) ** 2
+            )
+            vad_sim = max(0.0, 1.0 - (dist / 3.4641))
+            score_parts.append(0.45 * vad_sim)
+
+        if meta and query_tokens:
+            meta_tokens = set(
+                re.findall(
+                    r"[a-z0-9]+",
+                    " ".join([
+                        str(meta.get("mirror_description", "")),
+                        " ".join(meta.get("affect_tags", []) or []),
+                        " ".join(meta.get("situational_triggers", []) or []),
+                        str(meta.get("ocr_text", "")),
+                    ]).lower(),
+                )
+            )
+            if meta_tokens:
+                has_rich = True
+                overlap = len(query_tokens & meta_tokens) / max(1, min(len(query_tokens), 6))
+                score_parts.append(0.25 * min(1.0, overlap))
+
+        if query_vec is not None and self.embed_fn is not None and meta:
+            text_parts = [
+                str(meta.get("mirror_description", "")),
+                " ".join(meta.get("affect_tags", []) or []),
+                " ".join(meta.get("situational_triggers", []) or []),
+                str(meta.get("ocr_text", "")),
+                str(meta.get("caption", "")),
+            ]
+            meta_text = " ".join(p for p in text_parts if p).strip()
+            if meta_text:
+                has_rich = True
+                cache_key = f"{candidate.name.lower()}::{meta_text[:80]}"
+                m_vec = self._meta_embed_cache.get(cache_key)
+                if m_vec is None:
+                    m_vec = self.embed_fn(meta_text)
+                    if m_vec is not None:
+                        self._meta_embed_cache[cache_key] = m_vec
+                if m_vec is not None:
+                    try:
+                        cos_sim = float(sum(float(a) * float(b) for a, b in zip(query_vec, m_vec)))
+                        score_parts.append(0.55 * max(0.0, min(1.0, (cos_sim + 1.0) / 2.0)))
+                    except Exception:
+                        pass
+
+        cid = extract_canonical_id(candidate.name).lower()
+        bandit_bonus = self._bandit_weights.get(cid, 0.0) * 0.20
+
+        if not score_parts:
+            return (0.50 + bandit_bonus + random.uniform(0.0, 0.05)), False
+
+        total = sum(score_parts) + bandit_bonus
+        return total, has_rich
+
+    def get_meme(
+        self,
+        vibe: Vibe,
+        current_time: float,
+        cooldown: Optional[float] = None,
+        context: Optional[Any] = None,
+        ocr_text: str = "",
+        vad_state: Optional[tuple[float, float, float]] = None,
+        confidence: float = 1.0,
+        state_entropy: float = 0.0,
+    ) -> Optional[Path]:
+        """
+        Select an accurate meme for the given vibe using dual-space VAD + semantic matching
+        and two-gate selective abstention.
 
         Args:
             vibe: The classified vibe tag.
             current_time: Current Unix timestamp (time.time()).
             cooldown: Optional custom cooldown override in seconds.
+            context: Optional WindowContext for situational matching.
+            ocr_text: Optional OCR text for semantic matching.
+            vad_state: Optional continuous (valence, arousal, dominance) tuple.
+            confidence: Classifier confidence in [0, 1] (Gate 1 abstains if < 0.45).
+            state_entropy: Normalized state entropy in [0, 1] (Gate 1 abstains if > 0.90).
 
         Returns:
-            Path to a meme image, or None if on cooldown or folder is empty.
+            Path to a meme image, or None if on cooldown, abstained, or empty.
         """
+        self.last_selected_metadata = None
+
+        # Gate 1: State confidence / entropy abstention
+        if confidence < 0.45 or state_entropy > 0.90:
+            logger.debug(f"Gate 1 abstention for {vibe.value} (conf={confidence:.2f}, entropy={state_entropy:.2f}).")
+            return None
+
         # Cooldown check — don't spam the user
         check_cooldown = self.cooldown if cooldown is None else cooldown
         if current_time - self._last_shown_time < check_cooldown:
@@ -457,47 +621,37 @@ class MemeRetriever:
         folder = self.meme_dir / folder_name
 
         candidates: list[Path] = []
+        seen_names: set[str] = set()
+        asset_meta_map: dict[str, dict[str, Any]] = {}
+
         active_pack = self.pack_manager.get_active_pack() if self.pack_manager else None
         if active_pack:
-            candidates.extend(active_pack.get_memes(vibe))
+            if hasattr(active_pack, "get_asset_metadata"):
+                asset_meta_map.update(active_pack.get_asset_metadata(vibe))
+            for m in active_pack.get_memes(vibe):
+                if m.name.lower() not in seen_names and self._is_tone_safe(asset_meta_map.get(m.name.lower())):
+                    candidates.append(m)
+                    seen_names.add(m.name.lower())
 
-        # Check local folder as fallback or supplement if active pack has no memes for this vibe
-        if not candidates and folder.exists():
-            candidates.extend([
-                f for f in folder.iterdir()
-                if f.is_file() and f.suffix.lower() in self.VALID_EXTENSIONS
-            ])
+        # Merge local folder candidates (do not let active_pack shadow user/local memes)
+        if folder.exists():
+            for f in folder.iterdir():
+                if f.is_file() and f.suffix.lower() in self.VALID_EXTENSIONS and f.name.lower() not in seen_names:
+                    candidates.append(f)
+                    seen_names.add(f.name.lower())
 
-        # If still empty, check default bundled pack if available
+        # Supplement from bundled pack if needed
         if not candidates and self.pack_manager:
             bundled = self.pack_manager.get_pack("vihara-core-default")
             if bundled and bundled != active_pack:
-                candidates.extend(bundled.get_memes(vibe))
+                if hasattr(bundled, "get_asset_metadata"):
+                    asset_meta_map.update(bundled.get_asset_metadata(vibe))
+                for m in bundled.get_memes(vibe):
+                    if m.name.lower() not in seen_names and self._is_tone_safe(asset_meta_map.get(m.name.lower())):
+                        candidates.append(m)
+                        seen_names.add(m.name.lower())
 
-        # For browsing/scrolling/wandering, cross-pool across closely related visual reaction folders
-        if vibe in (Vibe.LOST_IN_SCROLL, Vibe.WANDERING):
-            related_vibes = [
-                Vibe.WANDERING,
-                Vibe.TAB_BUTTERFLY,
-                Vibe.STILLNESS,
-                Vibe.MEETING_RECOVERY,
-                Vibe.AFTERNOON_DRIFT,
-            ]
-            seen_names = {c.name for c in candidates}
-            for rv in related_vibes:
-                if active_pack:
-                    for m in active_pack.get_memes(rv):
-                        if m.name not in seen_names:
-                            candidates.append(m)
-                            seen_names.add(m.name)
-                r_folder = self.meme_dir / VIBE_FOLDER_NAMES[rv]
-                if r_folder.exists() and r_folder != folder:
-                    for f in r_folder.iterdir():
-                        if f.is_file() and f.suffix.lower() in self.VALID_EXTENSIONS and f.name not in seen_names:
-                            candidates.append(f)
-                            seen_names.add(f.name)
-
-        if not candidates:
+        if not candidates and not self.never_repeat:
             logger.info(
                 f"No memes found in {folder}. "
                 f"Add images to {folder} to enable memes for {vibe.value}."
@@ -505,7 +659,6 @@ class MemeRetriever:
             return None
 
         if self.never_repeat:
-            # ── STRICT NEVER-REPEAT MODE (WITH COOLOFF EXPIRATION) ──
             cooloff_cutoff = 0.0
             if self.repeat_cooloff_days and self.repeat_cooloff_days > 0:
                 cooloff_cutoff = current_time - (self.repeat_cooloff_days * 86400.0)
@@ -515,7 +668,6 @@ class MemeRetriever:
                 cname = c_path.name.lower()
                 chash = self.get_file_hash(c_path).lower() if self.get_file_hash(c_path) else ""
 
-                # Check if recorded in memory / database
                 seen = (
                     cid in self._seen_ids
                     or cname in self._seen_ids
@@ -524,11 +676,10 @@ class MemeRetriever:
                 if not seen:
                     return False
 
-                # If cooloff is enabled and the meme was shown before the cutoff, it is fresh again!
                 if cooloff_cutoff > 0:
                     last_shown = self._last_shown_map.get(cname, self._last_shown_map.get(cid, 0.0))
                     if 0 < last_shown < cooloff_cutoff:
-                        return False  # Cooloff expired!
+                        return False
 
                 return True
 
@@ -541,13 +692,11 @@ class MemeRetriever:
                     pass
 
             if not eligible:
-                # Local vibe folder exhausted! Search compatible affinity clusters only
+                # Search strictly compatible affinity clusters only (symmetric exclusions)
                 affinity_vibes = VIBE_AFFINITY_CLUSTERS.get(vibe, [])
                 incompatible = INCOMPATIBLE_BORROWING.get(vibe, set())
 
-                # Tier 1: Compatible affinity cluster vibes
                 candidate_vibes = [v for v in affinity_vibes if v not in incompatible]
-                # Tier 2: Other remaining vibes (strictly excluding incompatible ones)
                 candidate_vibes += [v for v in Vibe if v != vibe and v not in candidate_vibes and v not in incompatible]
 
                 other_unseen = []
@@ -555,6 +704,8 @@ class MemeRetriever:
                     ov_folder = self.meme_dir / VIBE_FOLDER_NAMES[other_vibe]
                     ov_candidates = []
                     if active_pack:
+                        if hasattr(active_pack, "get_asset_metadata"):
+                            asset_meta_map.update(active_pack.get_asset_metadata(other_vibe))
                         ov_candidates.extend(active_pack.get_memes(other_vibe))
                     if ov_folder.exists():
                         ov_candidates.extend([
@@ -562,10 +713,9 @@ class MemeRetriever:
                             if f.is_file() and f.suffix.lower() in self.VALID_EXTENSIONS
                         ])
                     for oc in ov_candidates:
-                        if not _is_meme_seen(oc):
+                        if not _is_meme_seen(oc) and self._is_tone_safe(asset_meta_map.get(oc.name.lower())):
                             other_unseen.append(oc)
                     if other_unseen:
-                        # Stop at first compatible vibe that has fresh unseen memes
                         break
 
                 if other_unseen:
@@ -580,10 +730,7 @@ class MemeRetriever:
                         f"Zero-repeat active — falling back to text reflection."
                     )
                     return None
-
-            chosen = random.choice(eligible)
         else:
-            # Standard LRU deduplication
             recent_names = list(self._recent)
             candidate_names = {c.name for c in candidates}
             recent_candidates = [name for name in recent_names[-60:] if name in candidate_names]
@@ -594,14 +741,46 @@ class MemeRetriever:
             if not eligible:
                 eligible = candidates
 
-            never_shown = [c for c in eligible if c.name not in self._last_shown_map]
-            if never_shown:
-                chosen = random.choice(never_shown)
-            else:
-                eligible.sort(key=lambda c: self._last_shown_map.get(c.name, 0.0))
-                pool_size = max(1, len(eligible) // 3)
-                chosen = random.choice(eligible[:pool_size])
+        # Dual-space semantic + VAD ranking
+        target_vad = vad_state or VIBE_VAD_ANCHORS.get(vibe, (0.0, 0.0, 0.0))
+        ctx_parts = [vibe.value.replace("_", " ")]
+        if context is not None:
+            if getattr(context, "subject", ""):
+                ctx_parts.append(str(context.subject))
+            if getattr(context, "category", ""):
+                ctx_parts.append(str(context.category))
+        if ocr_text:
+            ctx_parts.append(ocr_text[:200])
+        query_text = " ".join(p for p in ctx_parts if p).strip()
+        query_tokens = set(re.findall(r"[a-z0-9]+", query_text.lower())) if query_text else None
 
+        query_vec = None
+        if self.embed_fn is not None and query_text:
+            try:
+                query_vec = self.embed_fn(query_text)
+            except Exception:
+                query_vec = None
+
+        scored: list[tuple[float, bool, Path]] = []
+        for c in eligible:
+            meta = asset_meta_map.get(c.name.lower())
+            s, has_rich = self._score_candidate(c, meta, target_vad, query_vec, query_tokens=query_tokens)
+            scored.append((s, has_rich, c))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        best_score, best_has_rich, chosen = scored[0]
+
+        # Gate 2: Selective abstention when rich metadata is present and fit is below threshold
+        if best_has_rich and (context is not None or ocr_text) and best_score < self.fit_threshold:
+            logger.info(
+                f"Gate 2 abstention for {vibe.value}: best fit {best_score:.3f} < {self.fit_threshold:.2f}."
+            )
+            return None
+
+        self.last_selected_metadata = asset_meta_map.get(chosen.name.lower())
         self.record_shown(current_time, chosen)
-        logger.info(f"Selected meme: {chosen.name} for vibe {vibe.value} (never_repeat={self.never_repeat})")
+        logger.info(
+            f"Selected meme: {chosen.name} for vibe {vibe.value} "
+            f"(score={best_score:.3f}, never_repeat={self.never_repeat})"
+        )
         return chosen

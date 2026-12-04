@@ -59,10 +59,10 @@ class TestPyInstallerSpec:
         assert 'name="vihara"' in self.content or "name='vihara'" in self.content
 
     def test_spec_bundles_required_data_files(self):
-        """vihara.spec must bundle config.toml and memes/ assets, while default.lucidpack is excluded to keep release package lightweight."""
+        """vihara.spec must bundle config.toml, memes/, and default.lucidpack for offline-first accuracy."""
         assert "config.toml" in self.content, "vihara.spec must bundle config.toml"
-        assert "default.lucidpack" not in self.content, (
-            "vihara.spec must not bundle default.lucidpack to keep download lightweight (memes auto-seed on startup)"
+        assert "default.lucidpack" in self.content, (
+            "vihara.spec must bundle default.lucidpack for offline-first vibe mirroring"
         )
         assert "memes" in self.content, "vihara.spec must bundle memes/ assets"
 
@@ -94,7 +94,7 @@ class TestPyInstallerSpec:
 
         v_content = version_info_path.read_text(encoding="utf-8")
         assert "Vihara" in v_content, "Version resource must contain ProductName 'Vihara'"
-        assert "1.0.0" in v_content, "Version resource must contain ProductVersion '1.0.0'"
+        assert "0.2.0" in v_content, "Version resource must contain ProductVersion '0.2.0'"
         assert "Vihara Team" in v_content, "Version resource must contain CompanyName 'Vihara Team'"
         assert "Vihara Desktop Mindfulness Mirror" in v_content, (
             "Version resource must contain FileDescription 'Vihara Desktop Mindfulness Mirror'"

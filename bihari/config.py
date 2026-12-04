@@ -29,9 +29,9 @@ DEFAULTS: dict[str, Any] = {
         "meme_cooldown_seconds": 300,
         "social_cooldown_seconds": 60,
         "idle_timeout_seconds": 300,
-        "never_repeat": True,
+        "never_repeat": False,
         "repeat_cooloff_days": 30,  # Days before seen memes can re-enter rotation (0 = permanent)
-        "max_seen_history_files": 10,  # Maximum seen meme images to retain on disk before auto-purging
+        "max_seen_history_files": 0,  # 0 = preserve curated pack/local assets on disk
     },
     "paths": {
         "meme_dir": "",  # Empty = %LOCALAPPDATA%\Vihara\memes (with fallback to %LOCALAPPDATA%\Bihari\memes)
@@ -52,6 +52,18 @@ DEFAULTS: dict[str, Any] = {
             "payment",
             "connexion",
             "iniciar sesión",
+            "inbox",
+            "confidential",
+            "dm",
+            "messages",
+            "incognito",
+            "private",
+            "secret",
+            "token",
+            "wallet",
+            "crypto",
+            "medical",
+            "therapy",
         ],
         "clear_clipboard": False,
     },
@@ -67,9 +79,9 @@ DEFAULTS: dict[str, Any] = {
         "slide_animation": True,
     },
     "fetcher": {
-        "online_fetch": True,
-        "min_threshold": 3,
-        "target_count": 10,
+        "online_fetch": False,
+        "min_threshold": 20,
+        "target_count": 25,
     },
     "learning": {
         "enabled": True,
@@ -111,34 +123,79 @@ def _find_config_file() -> Path | None:
     return None
 
 
+def get_user_config_path() -> Path:
+    """Return the per-user writable config.toml path in %LOCALAPPDATA%\\Vihara\\config.toml."""
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        return Path(local_app) / "Vihara" / "config.toml"
+    return Path.home() / ".vihara" / "config.toml"
+
+
+def _format_toml_value(val: Any) -> str:
+    """Format a Python primitive or list of strings as a valid TOML value."""
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        return repr(val)
+    if isinstance(val, str):
+        escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    if isinstance(val, (list, tuple)):
+        items = ", ".join(_format_toml_value(str(x)) for x in val)
+        return f"[{items}]"
+    return f'"{str(val)}"'
+
+
+def save_user_config(cfg: dict[str, Any], path: Path | None = None) -> Path:
+    """Persist user configuration overrides to %LOCALAPPDATA%\\Vihara\\config.toml."""
+    target = path or get_user_config_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = ["# Vihara user configuration (overrides bundled defaults)", ""]
+    for section, values in cfg.items():
+        if not isinstance(values, dict):
+            continue
+        lines.append(f"[{section}]")
+        for key, val in values.items():
+            lines.append(f"{key} = {_format_toml_value(val)}")
+        lines.append("")
+    target.write_text("\n".join(lines), encoding="utf-8")
+    return target
+
+
 def load_config(config_path: Path | None = None) -> dict[str, Any]:
     """
-    Load configuration from TOML file, merged with defaults.
+    Load configuration from TOML file, merged with defaults and per-user overrides.
 
     Args:
-        config_path: Explicit path to config.toml. If None, searches common locations.
+        config_path: Explicit path to config.toml. If None, loads project/bundled config.toml
+                     and merges %LOCALAPPDATA%\\Vihara\\config.toml on top.
 
     Returns:
         Complete configuration dict with all defaults filled in.
     """
-    user_config: dict[str, Any] = {}
+    base_override: dict[str, Any] = {}
+    user_override: dict[str, Any] = {}
 
-    if config_path is None:
-        config_path = _find_config_file()
-
-    if config_path and config_path.is_file():
-        if tomllib is None:
-            # No TOML parser available — use defaults only
-            import logging
-            logging.getLogger(__name__).warning(
-                "No TOML parser available (install 'tomli' for Python <3.11). "
-                "Using default configuration."
-            )
-        else:
+    if config_path is not None:
+        if config_path.is_file() and tomllib is not None:
             with open(config_path, "rb") as f:
-                user_config = tomllib.load(f)
+                base_override = tomllib.load(f)
+    else:
+        bundled = _find_config_file()
+        if bundled and bundled.is_file() and tomllib is not None:
+            with open(bundled, "rb") as f:
+                base_override = tomllib.load(f)
 
-    config = _deep_merge(DEFAULTS, user_config)
+        user_cfg_path = get_user_config_path()
+        if user_cfg_path.is_file() and tomllib is not None:
+            with open(user_cfg_path, "rb") as f:
+                user_override = tomllib.load(f)
+
+    config = _deep_merge(DEFAULTS, base_override)
+    if user_override:
+        config = _deep_merge(config, user_override)
 
     # Resolve meme directory
     if not config["paths"]["meme_dir"]:

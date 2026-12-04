@@ -17,18 +17,18 @@ social_cooldown_seconds = 60
 # Stop polling inference after this many seconds of no activity
 idle_timeout_seconds = 300
 
-# Strict lifetime zero-repeat mode: never show a meme twice ever again
-never_repeat = true
+# Strict lifetime zero-repeat mode: false uses LRU rotation (never repeats back-to-back, never runs dry)
+never_repeat = false
 
 # Cool-off period in days after which a previously seen meme can naturally re-enter rotation
 # Set to 0 or leave empty for permanent never-repeat
 repeat_cooloff_days = 30
 
-# Maximum number of seen meme files to retain on disk before automatically purging older ones
-max_seen_history_files = 10
+# Maximum number of seen meme files to retain on disk (0 = never delete local files)
+max_seen_history_files = 0
 
 [paths]
-# Leave empty to use default: %LOCALAPPDATA%\Bihari\memes
+# Leave empty to use default: %LOCALAPPDATA%\Vihara\memes
 meme_dir = ""
 
 [privacy]
@@ -47,6 +47,18 @@ blocked_title_keywords = [
     "payment",
     "connexion",
     "iniciar sesión",
+    "inbox",
+    "confidential",
+    "dm",
+    "messages",
+    "incognito",
+    "private",
+    "secret",
+    "token",
+    "wallet",
+    "crypto",
+    "medical",
+    "therapy",
 ]
 
 # Do NOT clear clipboard — only mask telemetry. Set true at your own risk.
@@ -78,8 +90,7 @@ slide_animation = true
 # Enable online meme fetching from Reddit (opt-in — disabled by default)
 # When enabled, seeds local folders from public subreddits on first launch
 # or when a vibe folder has fewer than 'min_threshold' images.
-# Runtime stays fully offline — this only pre-downloads images to disk.
-online_fetch = true
+online_fetch = false
 
 # Minimum images per vibe folder before auto-fetching kicks in
 min_threshold = 20

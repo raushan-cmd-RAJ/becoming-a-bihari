@@ -236,6 +236,38 @@
               },
               "caption": {
                 "type": "string"
+              },
+              "mirror_description": {
+                "type": "string"
+              },
+              "ocr_text": {
+                "type": "string"
+              },
+              "affect_tags": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "situational_triggers": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "vad": {
+                "type": "object",
+                "properties": {
+                  "valence": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+                  "arousal": { "type": "number", "minimum": -1.0, "maximum": 1.0 },
+                  "dominance": { "type": "number", "minimum": -1.0, "maximum": 1.0 }
+                },
+                "additionalProperties": false
+              },
+              "tone_scores": {
+                "type": "object",
+                "properties": {
+                  "neutrality": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                  "judgment_risk": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                  "entertainment_noise": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false

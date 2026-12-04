@@ -31,6 +31,8 @@ IDM_TRACK_VIHARA = 1007
 IDM_TRACK_BIHARI = 1008
 IDM_OPEN_JOURNAL = 1009
 IDM_OPEN_ATLAS = 1010
+IDM_SETTINGS = 1011
+IDM_TOGGLE_ONLINE_FETCH = 1012
 
 
 def ensure_default_desktop():
@@ -103,6 +105,9 @@ class SystemTray:
         on_open_journal: Optional[Callable] = None,
         on_open_atlas: Optional[Callable] = None,
         on_toggle_track: Optional[Callable[[str], None]] = None,
+        on_settings: Optional[Callable] = None,
+        on_toggle_online_fetch: Optional[Callable] = None,
+        online_fetch_enabled: bool = False,
         brand_track: str = "vihara",
     ):
         self.on_pause = on_pause
@@ -114,6 +119,9 @@ class SystemTray:
         self.on_open_journal = on_open_journal
         self.on_open_atlas = on_open_atlas
         self.on_toggle_track = on_toggle_track
+        self.on_settings = on_settings
+        self.on_toggle_online_fetch = on_toggle_online_fetch
+        self.online_fetch_enabled = online_fetch_enabled
         self.brand_track = brand_track
 
         self.hwnd = None
@@ -129,7 +137,7 @@ class SystemTray:
         if hasattr(self, "custom_tooltip") and self.custom_tooltip:
             return self.custom_tooltip
         if str(self.brand_track).lower() in ("bihari", "consumer", "savage"):
-            return "Becoming a Bihari — Savage Mindfulness Mirror"
+            return "Becoming a Bihari — Neutral Vibe Mirror"
         return "Vihara — Mindful Focus Catalyst"
 
     def update_tooltip(self, tooltip: str) -> None:
@@ -227,6 +235,10 @@ class SystemTray:
                     except OSError:
                         pass
 
+    def set_online_fetch(self, enabled: bool) -> None:
+        """Update cached online_fetch toggle state for the tray menu."""
+        self.online_fetch_enabled = bool(enabled)
+
     def _show_menu(self):
         """Pop up the context menu at the current cursor position."""
         menu = win32gui.CreatePopupMenu()
@@ -244,6 +256,15 @@ class SystemTray:
             win32gui.AppendMenu(
                 menu, win32con.MF_STRING, IDM_REFRESH_MEMES, "Fetch / Refresh Memes"
             )
+
+        if self.on_toggle_online_fetch or self.on_settings:
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+            if self.on_toggle_online_fetch:
+                flags = win32con.MF_STRING | (win32con.MF_CHECKED if self.online_fetch_enabled else win32con.MF_UNCHECKED)
+                label = "Online Fetch: On" if self.online_fetch_enabled else "Online Fetch: Off"
+                win32gui.AppendMenu(menu, flags, IDM_TOGGLE_ONLINE_FETCH, label)
+            if self.on_settings:
+                win32gui.AppendMenu(menu, win32con.MF_STRING, IDM_SETTINGS, "Settings…")
 
         if self.on_open_journal or self.on_open_atlas:
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
@@ -263,7 +284,10 @@ class SystemTray:
         win32gui.AppendMenu(menu, win32con.MF_STRING, IDM_QUIT, "Quit")
 
         pos = win32gui.GetCursorPos()
-        win32gui.SetForegroundWindow(self.hwnd)
+        try:
+            win32gui.SetForegroundWindow(self.hwnd)
+        except Exception:
+            pass
         cmd = win32gui.TrackPopupMenu(
             menu,
             win32con.TPM_LEFTALIGN | win32con.TPM_RIGHTBUTTON | win32con.TPM_RETURNCMD,
@@ -290,6 +314,10 @@ class SystemTray:
             self.on_open_journal()
         elif cmd == IDM_OPEN_ATLAS and self.on_open_atlas:
             self.on_open_atlas()
+        elif cmd == IDM_TOGGLE_ONLINE_FETCH and self.on_toggle_online_fetch:
+            self.on_toggle_online_fetch()
+        elif cmd == IDM_SETTINGS and self.on_settings:
+            self.on_settings()
         elif cmd == IDM_QUIT:
             self.on_quit()
 

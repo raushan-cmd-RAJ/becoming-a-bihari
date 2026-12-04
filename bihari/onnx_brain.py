@@ -261,7 +261,7 @@ class ONNXBrain:
             return VibeResult(Vibe.WANDERING, 0.40, "onnx_fallback")
 
         similarities = np.dot(self._anchor_matrix, vec)  # shape (12,)
-        logits = similarities * 4.0
+        logits = similarities * 8.0
 
         v_map = {name: i for i, name in enumerate(self._vibe_names)}
 
@@ -327,9 +327,6 @@ class ONNXBrain:
         best_vibe_name = self._vibe_names[best_idx]
         conf = float(probs[best_idx])
 
-        # Clamp confidence to [0.40, 0.98]
-        conf = max(0.40, min(0.98, conf))
-
         try:
             vibe_enum = Vibe[best_vibe_name]
         except KeyError:
@@ -380,21 +377,26 @@ class ONNXBrain:
             "mindless_social_scrolling": (Vibe.LOST_IN_SCROLL, "side_eye_scrolling"),
         }
 
-        # Embed screen text and match against theme prototypes
+        # Embed screen text and match against cached theme prototypes
         text_vec = self.embed(text_sample)
         if text_vec is None:
             return {}
 
+        if not hasattr(self, "_theme_proto_vecs") or self._theme_proto_vecs is None:
+            self._theme_proto_vecs = {}
+            for theme, proto in THEME_PROTOTYPES.items():
+                vec = self.embed(proto)
+                if vec is not None:
+                    self._theme_proto_vecs[theme] = vec
+
         best_theme = "mindless_social_scrolling"
         best_score = -1.0
 
-        for theme, proto in THEME_PROTOTYPES.items():
-            proto_vec = self.embed(proto)
-            if proto_vec is not None:
-                score = float(np.dot(text_vec, proto_vec))
-                if score > best_score:
-                    best_score = score
-                    best_theme = theme
+        for theme, proto_vec in self._theme_proto_vecs.items():
+            score = float(np.dot(text_vec, proto_vec))
+            if score > best_score:
+                best_score = score
+                best_theme = theme
 
         mapped_vibe, reaction = THEME_VIBE_MAP.get(best_theme, (Vibe.LOST_IN_SCROLL, "side_eye_scrolling"))
 
@@ -408,14 +410,14 @@ class ONNXBrain:
         reflection = random.choice(reflections)
 
         reaction_pools = {
-            "laughing_out_loud": ["laughing", "cracking up", "spit take"],
-            "food_craving": ["craving food", "hungry looking", "snack mode"],
-            "peaceful_moment": ["peaceful cat", "chilling dog", "zen moment"],
-            "vibing_and_grooving": ["cat vibing", "grooving", "head bob"],
-            "jaw_drop_awe": ["jaw dropped", "blown away", "staring in awe"],
-            "side_eye_scrolling": ["side eye", "blank stare", "caught staring"],
-            "tired_acceptance": ["facepalm", "tired dog", "exhausted"],
-            "deep_contemplation": ["thinking monkey", "galaxy brain", "contemplating"],
+            "laughing_out_loud": ["amused expression", "light smile", "quiet laugh"],
+            "food_craving": ["thinking about food", "hungry pause", "snack break"],
+            "peaceful_moment": ["calm stillness", "quiet breath", "unhurried pause"],
+            "vibing_and_grooving": ["listening in flow", "rhythmic focus", "head nod"],
+            "jaw_drop_awe": ["quiet surprise", "absorbed gaze", "wide eyes"],
+            "side_eye_scrolling": ["blank stare", "steady scroll", "absorbed gaze"],
+            "tired_acceptance": ["tired sigh", "heavy eyelids", "exhausted pause"],
+            "deep_contemplation": ["deep thought", "quiet reflection", "contemplating"],
         }
         search_query = random.choice(reaction_pools.get(reaction, ["side eye"]))
 
@@ -429,12 +431,19 @@ class ONNXBrain:
             "screen_text": screen_text,
         }
 
+    def _get_weights_path(self) -> Path:
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            return Path(local_app) / "Vihara" / "onnx_user_weights.json"
+        return Path.home() / ".vihara" / "onnx_user_weights.json"
+
     def _load_user_biases(self):
-        user_dir = Path.home() / ".vihara"
-        biases_file = user_dir / "onnx_user_weights.json"
-        if biases_file.exists():
+        biases_file = self._get_weights_path()
+        legacy_file = Path.home() / ".vihara" / "onnx_user_weights.json"
+        target = biases_file if biases_file.exists() else legacy_file
+        if target.exists():
             try:
-                with open(biases_file, "r", encoding="utf-8") as f:
+                with open(target, "r", encoding="utf-8") as f:
                     self._user_biases = json.load(f)
             except Exception:
                 self._user_biases = {}
@@ -449,9 +458,9 @@ class ONNXBrain:
         self._user_biases[target_name] = round(self._user_biases.get(target_name, 0.0) + delta, 3)
 
         try:
-            user_dir = Path.home() / ".vihara"
-            user_dir.mkdir(parents=True, exist_ok=True)
-            with open(user_dir / "onnx_user_weights.json", "w", encoding="utf-8") as f:
+            weights_file = self._get_weights_path()
+            weights_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(weights_file, "w", encoding="utf-8") as f:
                 json.dump(self._user_biases, f, indent=2)
         except Exception as e:
             logger.debug(f"Could not persist user biases: {e}")

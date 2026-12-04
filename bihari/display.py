@@ -17,9 +17,10 @@ Threading safety:
 """
 
 import os
+import time
 import tkinter as tk
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Optional
 import logging
 
 from PIL import Image, ImageTk
@@ -39,6 +40,8 @@ class MemeOverlay:
     Manages meme toast notifications and enlarged modal viewing.
     """
 
+    MAX_GIF_FRAMES = 45
+
     def __init__(
         self,
         root: tk.Tk,
@@ -48,6 +51,7 @@ class MemeOverlay:
         opacity: float = 0.96,
         slide_animation: bool = True,
         brand_track: str = "vihara",
+        on_feedback: Optional[Callable[[Optional[Path], Any, float], None]] = None,
     ):
         self.root = root
         self.width = width
@@ -56,6 +60,7 @@ class MemeOverlay:
         self.opacity = opacity
         self.slide_animation = slide_animation
         self.brand_track = brand_track
+        self.on_feedback = on_feedback
 
         self._toast_window: Optional[tk.Toplevel] = None
         self._modal_window: Optional[tk.Toplevel] = None
@@ -63,7 +68,11 @@ class MemeOverlay:
         self._modal_photo = None
         self._dismiss_job = None
         self._current_image_path: Optional[Path] = None
+        self._current_vibe: Any = None
         self._current_label: str = ""
+        self._shown_at: float = 0.0
+        self._hovered: bool = False
+        self._feedback_emitted: bool = False
 
         # GIF animation state
         self._toast_gif_frames: list = []
@@ -110,6 +119,10 @@ class MemeOverlay:
 
         # Destroy any existing toast
         self._destroy_toast()
+        self._current_vibe = vibe
+        self._shown_at = time.monotonic()
+        self._hovered = False
+        self._feedback_emitted = False
 
         # Check if valid image exists
         has_image = False
@@ -122,17 +135,19 @@ class MemeOverlay:
             if p.is_file() and p.exists():
                 try:
                     from PIL import ImageSequence
-                    img = Image.open(p)
-                    is_gif = getattr(img, "is_animated", False) and img.n_frames > 1
-                    if is_gif:
-                        for frame in ImageSequence.Iterator(img):
-                            f = frame.copy().convert("RGBA")
-                            f.thumbnail((self.width - 20, self.height - 70), Image.Resampling.LANCZOS)
-                            self._toast_gif_frames.append(ImageTk.PhotoImage(f))
-                        photo = self._toast_gif_frames[0] if self._toast_gif_frames else ImageTk.PhotoImage(img)
-                    else:
-                        img.thumbnail((self.width - 20, self.height - 70), Image.Resampling.LANCZOS)
-                        photo = ImageTk.PhotoImage(img)
+                    with Image.open(p) as img:
+                        is_gif = getattr(img, "is_animated", False) and img.n_frames > 1
+                        if is_gif:
+                            for idx, frame in enumerate(ImageSequence.Iterator(img)):
+                                if idx >= self.MAX_GIF_FRAMES:
+                                    break
+                                f = frame.copy().convert("RGBA")
+                                f.thumbnail((self.width - 20, self.height - 70), Image.Resampling.LANCZOS)
+                                self._toast_gif_frames.append(ImageTk.PhotoImage(f))
+                            photo = self._toast_gif_frames[0] if self._toast_gif_frames else ImageTk.PhotoImage(img)
+                        else:
+                            img.thumbnail((self.width - 20, self.height - 70), Image.Resampling.LANCZOS)
+                            photo = ImageTk.PhotoImage(img)
                     has_image = True
                     self._current_image_path = p
                 except Exception as e:
@@ -227,7 +242,7 @@ class MemeOverlay:
                 # Footer hint
                 hint_label = tk.Label(
                     card_frame,
-                    text="click to enlarge • ✕ to close",
+                    text="click to enlarge • Esc or ✕ to close",
                     fg="#829ab1" if not is_bihari else "#71717a",
                     bg=bg_color,
                     font=("Segoe UI", 8),
@@ -254,7 +269,7 @@ class MemeOverlay:
                 )
                 lbl_reflection.pack(fill="both", expand=True, pady=4)
 
-                hint_text = "🌿 Mindful Reflection • Esc to close" if not is_bihari else "⚡ Savage Mirror • Esc to close"
+                hint_text = "🌿 Mindful Reflection • Esc to close" if not is_bihari else "🪞 Neutral Mirror • Esc to close"
                 hint_label = tk.Label(
                     card_frame,
                     text=hint_text,
@@ -266,7 +281,7 @@ class MemeOverlay:
                 hint_label.pack(side="bottom", pady=(0, 4))
 
                 for widget in (card_frame, body_frame, lbl_reflection, hint_label):
-                    widget.bind("<Button-1>", lambda e: self._destroy_toast())
+                    widget.bind("<Button-1>", lambda e: self._destroy_toast(manual=True))
 
             # ── Hovering pauses auto-dismiss ──
             win.bind("<Enter>", lambda e: self._pause_dismiss())
@@ -316,7 +331,8 @@ class MemeOverlay:
         win.after(16, lambda: self._animate_slide(win, x, new_y, y_target, steps - 1, w=target_w, h=target_h))
 
     def _pause_dismiss(self):
-        """Pause auto-dismiss timer on mouse hover."""
+        """Pause auto-dismiss timer on mouse hover and record positive implicit engagement."""
+        self._hovered = True
         if self._dismiss_job:
             self.root.after_cancel(self._dismiss_job)
             self._dismiss_job = None
@@ -326,9 +342,32 @@ class MemeOverlay:
         self._pause_dismiss()
         self._dismiss_job = self.root.after(self.duration_ms, self._destroy_toast)
 
-    def _destroy_toast(self):
+    def _emit_implicit_feedback(self, manual: bool = False):
+        """Emit implicit reward signal (-1.0 rapid dismiss <1s, +0.7 hover/dwell) without user prompts."""
+        if self._feedback_emitted or not self.on_feedback or not self._shown_at:
+            return
+        self._feedback_emitted = True
+        elapsed = time.monotonic() - self._shown_at
+        if manual and elapsed < 1.0:
+            reward = -1.0
+        elif self._hovered or elapsed >= (self.duration_ms / 1000.0) * 0.8:
+            reward = 0.7
+        else:
+            return
+        try:
+            self.on_feedback(self._current_image_path, self._current_vibe, reward)
+        except Exception:
+            pass
+
+    def _destroy_toast(self, manual: bool = False):
         """Safely destroy the corner toast."""
-        self._pause_dismiss()
+        self._emit_implicit_feedback(manual=manual)
+        if self._dismiss_job:
+            try:
+                self.root.after_cancel(self._dismiss_job)
+            except Exception:
+                pass
+            self._dismiss_job = None
         if self._toast_gif_job:
             try:
                 self.root.after_cancel(self._toast_gif_job)
@@ -371,6 +410,9 @@ class MemeOverlay:
         """
         if not self._current_image_path or not self._current_image_path.exists():
             return
+
+        # Clicking to enlarge is a strong positive implicit signal
+        self._hovered = True
 
         # Dismiss toast and cancel timers
         self._destroy_toast()

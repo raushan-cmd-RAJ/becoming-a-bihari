@@ -19,11 +19,7 @@ import logging
 from typing import Optional
 from PIL import Image
 
-# Initialize torch DLLs before WinRT C-runtime to prevent Windows 1114 symbol conflict
-try:
-    import torch  # noqa: F401
-except Exception:
-    pass
+from .privacy import PrivacyFilter
 
 logger = logging.getLogger(__name__)
 
@@ -162,15 +158,23 @@ def extract_caption_keywords(cleaned_text: str) -> list[str]:
     return queries[:3]
 
 
-def capture_active_window_bitmap(hwnd: int, app_name: str) -> Optional[Image.Image]:
+def capture_active_window_bitmap(
+    hwnd: int,
+    app_name: str,
+    window_title: str = "",
+    privacy_filter: Optional[PrivacyFilter] = None,
+) -> Optional[Image.Image]:
     """
     Capture the bitmap of the active window using native Win32 PrintWindow.
-    Crops the Region-of-Interest (ROI) depending on the application type:
-      - Social media (Instagram, TikTok): bottom-left 40% (where reel captions live)
-      - Video / Browsers: center-top 50%
-      - Code / Terminal: bottom 30% (active lines / prompt)
+    Suppresses capture immediately if the window matches the PrivacyFilter blocklist.
+    Crops a narrow, non-DM Region-of-Interest (ROI) depending on the application type.
     """
     if not hwnd or hwnd <= 0:
+        return None
+
+    pf = privacy_filter or PrivacyFilter()
+    if pf.is_sensitive(app_name, window_title) or window_title == "HIDDEN_PRIVACY_CONTEXT":
+        logger.debug("OCR capture suppressed by PrivacyFilter.")
         return None
 
     try:
@@ -223,9 +227,8 @@ def capture_active_window_bitmap(hwnd: int, app_name: str) -> Optional[Image.Ima
         app_lower = app_name.lower()
 
         if any(s in app_lower for s in ["edge", "chrome", "firefox", "brave"]):
-            # For social media / video feeds, crop right after left nav icon strip (~6% width)
-            # capturing creator handle and full caption column
-            crop_box = (int(w * 0.06), int(h * 0.40), int(w * 0.90), int(h * 0.96))
+            # Narrow non-DM header / player metadata band (avoids full-viewport DMs/feeds)
+            crop_box = (int(w * 0.06), int(h * 0.12), int(w * 0.85), int(h * 0.42))
         elif any(c in app_lower for c in ["code", "terminal", "powershell", "cmd"]):
             # For terminal / code, capture the bottom 35% where errors or cursor lives
             crop_box = (0, int(h * 0.65), w, h)
@@ -253,8 +256,9 @@ class ScreenTextExtractor:
     Maintains an in-memory cache to avoid redundant OCR scans on static screens.
     """
 
-    def __init__(self):
+    def __init__(self, privacy_filter: Optional[PrivacyFilter] = None):
         self._available = _is_winocr_available()
+        self._privacy_filter = privacy_filter or PrivacyFilter()
         self._last_scan_time: float = 0
         self._last_hwnd: int = 0
         self._last_extracted_text: str = ""
@@ -262,20 +266,35 @@ class ScreenTextExtractor:
     def is_available(self) -> bool:
         return self._available
 
-    def extract_text(self, hwnd: int, app_name: str, min_interval_seconds: float = 5.0) -> Optional[str]:
+    def extract_text(
+        self,
+        hwnd: int,
+        app_name: str,
+        min_interval_seconds: float = 5.0,
+        window_title: str = "",
+    ) -> Optional[str]:
         """
         Capture and extract text from the active window.
-        Returns cleaned text or None if empty, unavailable, or rate-limited.
+        Returns cleaned text or None if empty, unavailable, sensitive, or rate-limited.
         """
         if not self._available or not hwnd:
             return None
 
-        now = time.monotonic()
-        # Don't scan faster than min_interval_seconds
-        if now - self._last_scan_time < min_interval_seconds:
-            return self._last_extracted_text if self._last_hwnd == hwnd else None
+        if self._privacy_filter.is_sensitive(app_name, window_title) or window_title == "HIDDEN_PRIVACY_CONTEXT":
+            return None
 
-        img = capture_active_window_bitmap(hwnd, app_name)
+        now = time.monotonic()
+        # Only use cached text for the same hwnd within min_interval_seconds;
+        # a newly focused hwnd bypasses the old window's cooldown and scans immediately.
+        if self._last_hwnd == hwnd and (now - self._last_scan_time < min_interval_seconds):
+            return self._last_extracted_text or None
+
+        img = capture_active_window_bitmap(
+            hwnd,
+            app_name,
+            window_title=window_title,
+            privacy_filter=self._privacy_filter,
+        )
         if not img:
             return None
 

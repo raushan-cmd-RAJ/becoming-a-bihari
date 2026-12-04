@@ -148,16 +148,16 @@ class TestMemeSelection:
 
         retriever = MemeRetriever(temp_meme_env, cooldown_seconds=0)
 
-        # Retrieve multiple memes for LOST_IN_SCROLL; should pull from both folders
+        # Retrieve memes for LOST_IN_SCROLL; must stay focused on LOST_IN_SCROLL without pooling 5 vibes on trigger 1
         picked_names = set()
-        for t in range(15):
+        for t in range(5):
             m = retriever.get_meme(Vibe.LOST_IN_SCROLL, current_time=float(t), cooldown=0)
             if m:
                 picked_names.add(m.name)
 
-        # Confirm memes from the related folder were successfully eligible and picked
+        assert "scroll_1.png" in picked_names
         wander_picked = [name for name in picked_names if name.startswith("wander_")]
-        assert len(wander_picked) > 0, "Cross-pooling must include related vibe memes"
+        assert len(wander_picked) == 0, "Primary vibe should not eagerly pool other folders when unseen local memes exist"
 
     def test_sqlite_history_db_loading(self, temp_meme_env):
         """Persistent DB history is loaded into LRU cache on retriever initialization."""

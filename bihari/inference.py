@@ -124,13 +124,13 @@ REFLECTIONS_TRACK_A: dict[Vibe, list[str]] = {
         "you and the grind understand each other",
     ],
     Vibe.BURNOUT_APPROACHING: [
-        "typing cadence like dial-up modem.",
+        "energy running low right now.",
         "you've been at this for a while",
         "the screen is still here. so are you.",
-        "maybe the code needs a break too",
-        "future you would appreciate water",
-        "even machines need to cool down",
-        "there is a world outside this window",
+        "quiet fatigue in the frame",
+        "steady pace slowing down",
+        "long stretch of work here",
+        "a quiet pause in the room",
     ],
     Vibe.SYNTAX_RAGE: [
         "the compiler isn't attacking you",
@@ -230,7 +230,7 @@ REFLECTIONS_TRACK_B: dict[Vibe, list[str]] = {
         "steady dedication present.",
     ],
     Vibe.BURNOUT_APPROACHING: [
-        "fatigue signature recognized.",
+        "low energy resting here.",
         "cognitive energy resting naturally.",
         "mental stillness arriving.",
         "natural pause in the stream.",
@@ -390,7 +390,7 @@ CONTEXTUAL_TEMPLATES_TRACK_B: dict[Vibe, list[str]] = {
         "debugging '{subject}'",
         "inspecting: {subject}",
         "calm debugging: {subject}",
-        "{subject}: error noted",
+        "present with {subject}",
     ],
     Vibe.HELP_SEEKING: [
         "researching '{subject}'",
@@ -460,38 +460,33 @@ def condense_subject(subject: str, max_chars: int = 16) -> str:
 
 # Track A Video & Short Reflections
 SHORT_VIDEO_REFLECTIONS = [
-    "Invested in: {subject}",
+    "Absorbed in: {subject}",
     "Deep in: {subject}",
-    "Hooked on: {subject}",
-    "Studying: {subject}",
-    "Down the rabbit hole: {subject}",
-    "Essential research: {subject}",
     "Watching: {subject}",
+    "Studying: {subject}",
+    "Present with: {subject}",
+    "Focus resting on: {subject}",
 ]
 
 SHORT_PUNCHY_REFLECTIONS = [
-    "Essential research, obviously.",
-    "Priorities: 10/10.",
-    "Down the rabbit hole.",
+    "Present with what is on screen.",
+    "Simply noticing this moment.",
+    "Attention resting right here.",
     "🪞 Present with this moment.",
     "Observing what is right here.",
-    "Just 5 more minutes...",
+    "Quietly absorbed in the frame.",
     "Awareness resting on the screen.",
-    "Very important life research.",
     "Deep in the flow right now.",
-    "Deep in the trance.",
-    "Brain: 'We need to know this.'",
-    "Completely locked in.",
+    "Steady attention right now.",
+    "A quiet pause in the stream.",
 ]
 
 SHORT_SOCIAL_REFLECTIONS = [
     "🪞 Resting in the feed right now.",
-    "Just one more reel, right?",
-    "Scrolling on pure autopilot.",
+    "Attention drifting in the feed.",
+    "Scrolling in a quiet trance.",
     "Witnessing the endless stream.",
-    "Down the feed rabbit hole.",
     "Present with the stream.",
-    "Priorities: 10/10.",
     "A moment of pure presence.",
 ]
 
@@ -516,7 +511,7 @@ SHORT_PUNCHY_REFLECTIONS_TRACK_B = [
 ]
 
 SHORT_SOCIAL_REFLECTIONS_TRACK_B = [
-    "Passive browsing loop identified.",
+    "Resting in the open stream.",
     "Peaceful awareness in the stream.",
     "Pure presence in this moment.",
     "Gentle awareness in the stream.",
@@ -854,25 +849,29 @@ def classify_by_rules(event) -> Optional[VibeResult]:
 
     # ── SOCIAL / VIDEO MEDIA: Context-specific dwell thresholds (R2) ──
     # Short dwell (<2 min) = transient glance (TAB_BUTTERFLY)
-    # Medium dwell (2–8 min, up to 12 min) = focused engagement (LOST_IN_SCROLL)
-    # Extended dwell (>12 min) = absorbed trance state (WANDERING)
+    # Medium/extended dwell (>= 2 min) = absorbed feed engagement (LOST_IN_SCROLL)
     is_code_or_work_site = any(
         kw in title for kw in ["github", "gitlab", "bitbucket", "stackoverflow", "gmail", "outlook", "mail.google", "docs.google", "notion"]
     )
     is_social_video = (
-        not is_code_or_work_site and (
-            (app in BROWSER_APPS and any(kw in title for kw in ALL_SOCIAL_VIDEO_KEYWORDS))
-            or (app in MEDIA_APPS)
-        )
+        not is_code_or_work_site
+        and app in BROWSER_APPS
+        and any(kw in title for kw in ALL_SOCIAL_VIDEO_KEYWORDS)
     )
     if is_social_video:
         if 0 <= dwell_min < 2.0:
             return VibeResult(Vibe.TAB_BUTTERFLY, 0.78, "rules")
         elif dwell_min > 12.0:
-            return VibeResult(Vibe.WANDERING, 0.88, "rules")
+            return VibeResult(Vibe.LOST_IN_SCROLL, 0.95, "rules")
         else:
             # 2.0 <= dwell_min <= 12.0 or unspecified dwell (< 0)
             return VibeResult(Vibe.LOST_IN_SCROLL, 0.92, "rules")
+
+    # Background media players (Spotify, VLC) are not social-feed scrolling
+    if app in MEDIA_APPS:
+        if 13 <= hour <= 15 and dwell_min > 3:
+            return VibeResult(Vibe.AFTERNOON_DRIFT, 0.72, "rules")
+        return VibeResult(Vibe.STILLNESS, 0.75, "rules")
 
     # ── BROWSER WORK & READING DETECTION ──
     is_work_or_reading_browser = (
@@ -885,7 +884,8 @@ def classify_by_rules(event) -> Optional[VibeResult]:
     is_work_context = (app in WORK_APPS) or is_work_or_reading_browser
 
     # ── STILLNESS & DRIFT: Inactivity (R2) ──
-    if speed == 0 and switches == 0 and bs_count == 0:
+    is_mouse_active = bool(getattr(event, "is_user_active", False))
+    if speed == 0 and switches == 0 and bs_count == 0 and not (is_work_context and is_mouse_active):
         is_idle_heartbeat = getattr(event, "trigger_reason", "") == "idle_heartbeat"
         # In work apps, short dwell (<3 min) is orientation/settling, not prolonged stillness
         if not (is_work_context and 0 <= dwell_min < 3.0 and not is_idle_heartbeat):
@@ -901,9 +901,13 @@ def classify_by_rules(event) -> Optional[VibeResult]:
     if app in UTILITY_APPS:
         return VibeResult(Vibe.WANDERING, 0.65, "rules")
 
-    # ── MEETING_RECOVERY: just came from a comms app ──
+    # ── MEETING SUPPRESSION & MEETING_RECOVERY ──
     if app in COMMS_APPS or any(kw in title for kw in MEETING_KEYWORDS):
         return None  # In a meeting — don't interrupt
+
+    prev_app = getattr(event, "previous_app", "").lower()
+    if prev_app in COMMS_APPS and (0 <= dwell_min < 3.0 or dwell_min < 0):
+        return VibeResult(Vibe.MEETING_RECOVERY, 0.82, "rules")
 
     # ── HELP_SEEKING: browser with help-seeking title keywords ──
     if app in BROWSER_APPS and any(kw in title for kw in HELP_SEEKING_KEYWORDS):
@@ -1033,15 +1037,9 @@ class LayaBridge:
         self._title_cache: dict[tuple[str, str], dict] = {}
 
     def is_available(self) -> bool:
-        """Check if Laya is installed without loading the model into RAM."""
-        if self._available is None:
-            try:
-                import importlib
-                importlib.import_module("laya.agent")
-                self._available = True
-            except (ImportError, Exception):
-                self._available = False
-        return self._available
+        """Laya is discontinued in favor of local ONNXBrain + MicroBrain; always returns False."""
+        self._available = False
+        return False
 
     def _ensure_loaded(self):
         """Load the model weights on first ambiguous event or context request."""
@@ -1467,10 +1465,10 @@ class VibeClassifier:
             enable_learning: If True, enable on-device continuous personalization.
         """
         self.use_laya = use_laya
-        self.laya_bridge = LayaBridge() if use_laya else None
+        self.laya_bridge = None
 
         # Option B: ONNX Semantic Decision Intelligence (~23MB, System 1 precision)
-        onnx_cls = _get_onnx_brain()
+        onnx_cls = _get_onnx_brain() if use_laya else None
         self.onnx_brain = onnx_cls(enable_learning=enable_learning) if onnx_cls else None
         if self.onnx_brain and not self.onnx_brain.is_available():
             self.onnx_brain = None
@@ -1478,6 +1476,38 @@ class VibeClassifier:
         # Option A: MicroBrain 2.0 (Zero-dependency, on-device decision intelligence, <800 KB, <0.5ms)
         micro_cls = _get_micro_brain()
         self.micro_brain = micro_cls(enable_learning=enable_learning) if micro_cls else None
+        # Personal-baseline normalization + EMA/hysteresis smoothing state
+        self._baseline_cpm: float = 40.0
+        self._baseline_bs: float = 0.08
+        self._ema_scores: dict[Vibe, float] = {}
+        self._last_smoothed_vibe: Optional[Vibe] = None
+        self._last_app_seen: str = ""
+
+    def _update_baseline_and_smooth(self, event, raw_result: VibeResult) -> VibeResult:
+        """Update rolling per-user typing baseline and apply EMA + hysteresis smoothing."""
+        speed = float(getattr(event, "typing_speed", 0) or 0)
+        bs_rate = float(getattr(event, "backspace_rate", 0.0) or 0.0)
+        if speed > 5:
+            self._baseline_cpm = 0.90 * self._baseline_cpm + 0.10 * speed
+            self._baseline_bs = 0.90 * self._baseline_bs + 0.10 * bs_rate
+
+        alpha = 0.45
+        for v in list(self._ema_scores.keys()):
+            self._ema_scores[v] *= (1.0 - alpha)
+        prev_score = self._ema_scores.get(raw_result.vibe, 0.0)
+        self._ema_scores[raw_result.vibe] = prev_score + alpha * raw_result.confidence
+
+        # Hysteresis: require higher margin to switch away from current smoothed vibe
+        best_vibe = max(self._ema_scores, key=lambda v: self._ema_scores[v])
+        if self._last_smoothed_vibe and best_vibe != self._last_smoothed_vibe:
+            cur_score = self._ema_scores.get(self._last_smoothed_vibe, 0.0)
+            if self._ema_scores[best_vibe] < cur_score + 0.08:
+                best_vibe = self._last_smoothed_vibe
+
+        self._last_smoothed_vibe = best_vibe
+        if best_vibe == raw_result.vibe:
+            return raw_result
+        return VibeResult(best_vibe, round(min(0.95, self._ema_scores[best_vibe]), 3), f"{raw_result.source}+ema")
 
     def classify_context(self, app_name: str, window_title: str) -> dict:
         """Helper to get semantic classification of the current window."""
@@ -1517,12 +1547,25 @@ class VibeClassifier:
           4. Legacy Laya fallback (if installed in dev environment)
           5. Default heuristic fallback (0% CPU)
         """
+        app = getattr(event, "app_name", "").lower()
+        title = getattr(event, "window_title", "").lower()
+
+        # Hard meeting suppression BEFORE any ML fallthrough
+        if app in COMMS_APPS or any(kw in title for kw in MEETING_KEYWORDS):
+            self._last_app_seen = app
+            return VibeResult(Vibe.STILLNESS, 0.0, "meeting_suppressed")
+
+        # Track previous_app if caller did not populate it on TelemetryEvent
+        if not getattr(event, "previous_app", "") and self._last_app_seen and self._last_app_seen != app:
+            try:
+                object.__setattr__(event, "previous_app", self._last_app_seen)
+            except Exception:
+                pass
+        self._last_app_seen = app
+
         # Step 1: Rules
         result = classify_by_rules(event)
         if result is not None:
-            # If rules gave an ambiguous orientation/settling fallback (WANDERING with dwell < 5.0 in work context)
-            # and an intelligent ML model (ONNX or MicroBrain) is available, defer settling to the ML model!
-            app = getattr(event, "app_name", "").lower()
             dwell_min = getattr(event, "dwell_minutes", -1.0)
             is_work = (app in WORK_APPS) or any(t in app for t in ["powershell", "cmd", "terminal", "wt.exe", "bash", "wsl", "code", "cursor", "nvim"])
             if result.vibe == Vibe.WANDERING and is_work and 0.0 <= dwell_min < 5.0 and allow_laya:
@@ -1531,7 +1574,7 @@ class VibeClassifier:
 
             if result is not None:
                 logger.debug(f"Rules classified: {result}")
-                return result
+                return self._update_baseline_and_smooth(event, result)
 
         trigger = getattr(event, "trigger_reason", "")
 
@@ -1562,11 +1605,9 @@ class VibeClassifier:
         app = event.app_name.lower()
         title = getattr(event, "window_title", "").lower()
         dwell_min = getattr(event, "dwell_minutes", -1)
-        if (app in BROWSER_APPS and any(kw in title for kw in ALL_SOCIAL_VIDEO_KEYWORDS)) or (app in MEDIA_APPS):
+        if app in BROWSER_APPS and any(kw in title for kw in ALL_SOCIAL_VIDEO_KEYWORDS):
             if 0 <= dwell_min < 2.0:
                 return VibeResult(Vibe.TAB_BUTTERFLY, 0.75, "rules_default")
-            elif dwell_min > 12.0:
-                return VibeResult(Vibe.WANDERING, 0.85, "rules_default")
             return VibeResult(Vibe.LOST_IN_SCROLL, 0.85, "rules_default")
         if app in WORK_APPS:
             if 0 <= dwell_min < 5.0:

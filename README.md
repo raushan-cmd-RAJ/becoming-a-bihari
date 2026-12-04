@@ -10,11 +10,9 @@ When you spend long hours alone in front of a screen:
 
 Traditional productivity tools try to solve this with coercion: blocking websites, locking your screen, or assigning judgmental productivity scores. But when software tries to parent you, you rebel—opening incognito, switching to your phone, or uninstalling the blocker.
 
-**Vihara takes the opposite approach: compassionate metacognition through humor and quiet presence.**
+**Vihara takes the opposite approach: a neutral, non-judgmental mirror of your present state.**
 
-Running unobtrusively in your Windows system tray, Vihara observes local typing dynamics and active window context. When you are in genuine flow, it stays 100% silent. But when you have been slamming backspace in a syntax rage or wandering into an unplanned 3 AM rabbit hole, a subtle, elegant corner toast slides in with a fitting visual reaction and an empathetic reflection.
-
-You smile. The hypnotic trance snaps. You close the tab on your own terms.
+Running unobtrusively in your Windows system tray, Vihara observes local typing/mouse dynamics and active window context. When you are in genuine flow or in a meeting, it stays silent. When friction, drift, or scrolling sets in, a subtle corner toast slides in with a fitting reaction meme and a calm observational reflection—no judgment, no productivity scores, no entertainment clutter.
 
 ---
 
@@ -66,12 +64,12 @@ Vihara operates without any cloud dependencies, telemetry servers, or account lo
 
 ---
 
-## 🔄 Autonomous Meme Management & Zero Fatigue
+## 🔄 Curated Pack & Dual-Space Meme Matching
 
-- **Lightweight Distribution (~20–25 MB)**: Heavy static packs (previously 94 MB) have been decoupled. The binary ships ultra-lean.
-- **Autonomous Startup Seeding**: On first run and during low-inventory states, Vihara automatically seeds high-relevance visual reactions in the background from curated subreddits (`r/reactionpics`, `r/wholesomememes`, `r/rarepuppers`, `r/oddlysatisfying`, `r/wunkus`, etc.).
-- **Rolling Ring Buffer Disk Purge**: To keep local disk usage bounded (<15–20 MB), Vihara retains only the 10 most recent seen meme files on disk (`max_seen_history_files = 10`), automatically purging older local image files while tracking their history in SQLite.
-- **Lifetime Zero-Repeat with Natural Cool-Off**: Every displayed meme's SHA-256 visual hash and ID are recorded in SQLite (`vibe_history.db`). By default, a 30-day cool-off window (`repeat_cooloff_days = 30`) allows memes to naturally re-enter rotation after a month, ensuring you never see repeated jokes in the same season without infinite storage bloat.
+- **Curated Default Pack (~9.1 MB)**: `packs/default.lucidpack` ships 28 visually vetted, tone-safe reaction assets across all 12 vibes, annotated with continuous **Valence–Arousal–Dominance (VAD)** coordinates, `mirror_description`, `situational_triggers`, and `tone_scores`.
+- **Dual-Space Semantic + VAD Retrieval**: `MemeRetriever` (`bihari/memes.py`) ranks candidate memes using VAD proximity, situational token overlap, and `all-MiniLM-L6-v2` (`semantic_brain.onnx`) embeddings, with two-gate selective abstention (falling back to a text-only reflection when confidence or fit is low).
+- **LRU Rotation & Opt-In Online Fetch**: By default (`never_repeat = false`, `online_fetch = false`), Vihara rotates cleanly through local and pack memes without running dry or making outbound network requests. Online Reddit search is strictly opt-in from the tray menu or Settings window.
+- **Implicit Calibration**: Non-intrusive hover/enlarge vs. rapid `<1s` dismiss signals tune local bandit weights without prompts, ratings, or streaks.
 
 ---
 
@@ -79,10 +77,11 @@ Vihara operates without any cloud dependencies, telemetry servers, or account lo
 
 Desktop focus tools require absolute honesty regarding what they touch:
 
-- **Zero Keylogging**: The keyboard velocity tracker (`bihari/spy.py`) records **only monotonic timestamps** (`time.monotonic()`) in rolling 30-second sliding windows. Key characters, text strings, and virtual keycodes are never captured, logged, or saved.
-- **Active Flow State Sacredness**: When typing velocity exceeds 40 CPM with low error rates, or during deep terminal and coding sessions, all notifications are completely muted.
-- **Volatile Screen Context (<30ms)**: When video or social feed titles are obscured or generic, native Windows Media OCR (`Windows.Media.Ocr`) inspects only the top header region in volatile RAM. No screenshots are saved to disk or transmitted over the wire.
-- **100% Offline / Airplane Mode Ready**: No telemetry beacons, analytics trackers, or external API requirements.
+- **Zero Keylogging**: `KeyboardTracker` (`bihari/spy.py`) records **only monotonic timestamps** (`time.monotonic()`) and backspace counts in rolling 30-second sliding windows. Key characters and virtual keycodes are never captured or logged.
+- **Hashed History Persistence**: `VibeLogger` (`bihari/logger.py`) hashes window titles (`title_sha256:...`) before writing to `vibe_history.db` and prunes logs after 30 days.
+- **Active Flow & Meeting Protection**: Flow gate suppresses interruptions during sustained flow (`typing_speed > 50`, `backspace_rate < 0.08`, `dwell_minutes >= 10.0`), and active `COMMS_APPS` / meeting windows are suppressed before ML fallback.
+- **Privacy-Gated Volatile Screen Context**: Native Windows Media OCR (`bihari/ocr.py`) enforces `PrivacyFilter` before capture, inspects only a narrow non-DM header/player band in volatile RAM, and never writes screenshots to disk.
+- **100% Offline by Default**: `online_fetch = false` by default—zero outbound HTTP requests unless explicitly enabled by the user.
 
 ---
 
@@ -133,9 +132,10 @@ python -m bihari
 ```
 
 Right-click the tray icon to:
-- **Show Test Reflection**: Test the current toast overlay and vibe classification.
-- **Open Meme Folder**: Access or customize the local meme cache.
-- **Refresh Memes**: Trigger immediate background replenishment.
+- **Show Test Reflection Now**: Test the current toast overlay and vibe classification.
+- **Open Meme Folder**: Access or customize your local reaction library.
+- **Online Fetch: Off / On**: Toggle opt-in live search directly from the tray.
+- **Settings…**: Open the native Settings window (persists to `%LOCALAPPDATA%\Vihara\config.toml` and hot-reloads without restarting).
 - **Pause / Resume**: Temporarily suspend or reactivate notifications.
 - **Quit**: Gracefully exit the background daemon.
 
@@ -143,29 +143,34 @@ Right-click the tray icon to:
 
 ## ⚙️ Configuration (`config.toml`)
 
-Customize Vihara's behavior via `config.toml`:
+Customize Vihara via **Tray → Settings…** (saved to `%LOCALAPPDATA%\Vihara\config.toml`) or by editing `config.toml`:
 
 ```toml
 [general]
 poll_interval_ms = 500
-idle_timeout_seconds = 180
-repeat_cooloff_days = 30        # Memes can re-enter rotation after 30 days
-max_seen_history_files = 10     # Keep disk usage under ~15MB
+meme_cooldown_seconds = 300
+social_cooldown_seconds = 60
+idle_timeout_seconds = 300
+never_repeat = false
+repeat_cooloff_days = 30
+max_seen_history_files = 0
 
 [inference]
-use_onnx = true                 # Enable Option B: MiniLM semantic brain
-use_micro_model = true          # Enable Option A: MicroBrain fallback
-semantic_threshold = 0.40
+use_laya = true
+confidence_threshold = 0.55
 
 [privacy]
-blocked_apps = ["keepass.exe", "1password.exe", "bitwarden.exe"]
-blocked_title_keywords = ["bank", "password", "confidential", "inbox"]
+blocked_apps = ["KeePassXC.exe", "1Password.exe", "Bitwarden.exe"]
+blocked_title_keywords = ["bank", "sign in", "login", "password", "confidential", "inbox", "dm", "messages"]
 
 [display]
-duration_ms = 7000
+duration_ms = 4000
 width = 380
-height = 340
-opacity = 0.94
+height = 320
+opacity = 0.95
+
+[fetcher]
+online_fetch = false
 ```
 
 ---

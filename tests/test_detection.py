@@ -280,7 +280,10 @@ class TestDetectionAndFlowGate:
         assert res.vibe == Vibe.WANDERING
 
     def test_meeting_interruption_suppression(self):
-        """Active meetings in Zoom/Teams return None to avoid popup interruptions."""
+        """Active meetings in Zoom/Teams return None from rules and 0.0 confidence from VibeClassifier."""
+        from unittest.mock import patch
+        from bihari.inference import VibeClassifier
+
         event = TelemetryEvent(
             app_name="zoom.exe",
             window_title="Sprint Planning Meeting - Zoom",
@@ -291,3 +294,25 @@ class TestDetectionAndFlowGate:
         )
         res = classify_by_rules(event)
         assert res is None, "In-meeting events must not trigger meme interruptions"
+
+        with patch("bihari.inference._get_onnx_brain", return_value=None):
+            clf = VibeClassifier(use_laya=False)
+        full_res = clf.classify(event, allow_laya=True)
+        assert full_res.confidence == 0.0
+        assert full_res.source == "meeting_suppressed"
+
+    def test_meeting_recovery_transition(self):
+        """Leaving a comms app into a work app triggers MEETING_RECOVERY."""
+        event = TelemetryEvent(
+            app_name="code.exe",
+            window_title="main.py - Visual Studio Code",
+            previous_app="zoom.exe",
+            typing_speed=12,
+            backspace_rate=0.0,
+            backspace_count=0,
+            window_switches_3min=1,
+            dwell_minutes=0.5,
+        )
+        res = classify_by_rules(event)
+        assert res is not None
+        assert res.vibe == Vibe.MEETING_RECOVERY

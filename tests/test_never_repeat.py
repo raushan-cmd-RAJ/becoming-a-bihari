@@ -128,12 +128,12 @@ class TestNeverRepeatEngine:
         """When a vibe's local memes are all seen, retriever can borrow unseen memes from other folders."""
         meme_dir = tmp_path / "memes"
         zone_folder = meme_dir / VIBE_FOLDER_NAMES[Vibe.FLOW_STATE]
-        scroll_folder = meme_dir / VIBE_FOLDER_NAMES[Vibe.LOST_IN_SCROLL]
+        grind_folder = meme_dir / VIBE_FOLDER_NAMES[Vibe.GRINDING]
         zone_folder.mkdir(parents=True)
-        scroll_folder.mkdir(parents=True)
+        grind_folder.mkdir(parents=True)
 
         (zone_folder / "zone_meme1.png").write_bytes(b"zone 1")
-        (scroll_folder / "scroll_meme1.png").write_bytes(b"scroll 1")
+        (grind_folder / "grind_meme1.png").write_bytes(b"grind 1")
 
         db_file = tmp_path / "test_history.db"
         retriever = MemeRetriever(meme_dir=meme_dir, cooldown_seconds=0, history_db=db_file, never_repeat=True)
@@ -142,10 +142,10 @@ class TestNeverRepeatEngine:
         m1 = retriever.get_meme(Vibe.FLOW_STATE, current_time=10.0, cooldown=0)
         assert m1.name == "zone_meme1.png"
 
-        # 2nd call for ZONE: zone folder is exhausted, so it borrows from scroll_folder
+        # 2nd call for ZONE: zone folder is exhausted, so it borrows from compatible grind_folder
         m2 = retriever.get_meme(Vibe.FLOW_STATE, current_time=20.0, cooldown=0)
         assert m2 is not None
-        assert m2.name == "scroll_meme1.png"
+        assert m2.name == "grind_meme1.png"
 
         # 3rd call: everything is now exhausted!
         m3 = retriever.get_meme(Vibe.FLOW_STATE, current_time=30.0, cooldown=0)

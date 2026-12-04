@@ -90,7 +90,7 @@ class TestDwellTimeVibeTransitions(unittest.TestCase):
         self.assertIsNotNone(res_engaged)
         self.assertEqual(res_engaged.vibe, Vibe.LOST_IN_SCROLL)
 
-        # 3. Extended dwell (>12 min): absorbed trance state
+        # 3. Extended dwell (>12 min): deepened LOST_IN_SCROLL (never inverts back to WANDERING)
         trance_event = TelemetryEvent(
             app_name=app,
             window_title=title,
@@ -102,14 +102,15 @@ class TestDwellTimeVibeTransitions(unittest.TestCase):
         )
         res_trance = classify_by_rules(trance_event)
         self.assertIsNotNone(res_trance)
-        self.assertEqual(res_trance.vibe, Vibe.WANDERING)
+        self.assertEqual(res_trance.vibe, Vibe.LOST_IN_SCROLL)
+        self.assertGreaterEqual(res_trance.confidence, res_engaged.confidence)
 
         # Confirm distinct progression
         progression = [res_glance.vibe, res_engaged.vibe, res_trance.vibe]
         self.assertEqual(
             progression,
-            [Vibe.TAB_BUTTERFLY, Vibe.LOST_IN_SCROLL, Vibe.WANDERING],
-            "Social dwell must progress from glance -> engaged -> trance",
+            [Vibe.TAB_BUTTERFLY, Vibe.LOST_IN_SCROLL, Vibe.LOST_IN_SCROLL],
+            "Social dwell must progress from glance -> engaged -> deeper scroll",
         )
 
     def test_coding_dwell_progression_orientation_flow_grind_fatigue(self):
@@ -213,22 +214,19 @@ class TestDwellTimeVibeTransitions(unittest.TestCase):
 
     def test_video_media_app_dwell_progression(self):
         """
-        Video media apps (e.g. VLC, media players) transition:
-          - Short dwell (<2 min) = transient glance (TAB_BUTTERFLY)
-          - Medium dwell (2-8 min) = focused engagement (LOST_IN_SCROLL)
-          - Extended dwell (>12 min) = absorbed trance state (WANDERING)
+        Media players (e.g. VLC, Spotify) are not classified as social feed doomscrolling.
         """
         app = "vlc.exe"
         title = "lecture_documentary.mp4 - VLC media player"
 
-        ev_glance = TelemetryEvent(app_name=app, window_title=title, dwell_minutes=1.0)
-        self.assertEqual(classify_by_rules(ev_glance).vibe, Vibe.TAB_BUTTERFLY)
+        ev_glance = TelemetryEvent(app_name=app, window_title=title, dwell_minutes=1.0, hour_of_day=10)
+        self.assertEqual(classify_by_rules(ev_glance).vibe, Vibe.STILLNESS)
 
-        ev_engaged = TelemetryEvent(app_name=app, window_title=title, dwell_minutes=6.0)
-        self.assertEqual(classify_by_rules(ev_engaged).vibe, Vibe.LOST_IN_SCROLL)
+        ev_engaged = TelemetryEvent(app_name=app, window_title=title, dwell_minutes=6.0, hour_of_day=10)
+        self.assertEqual(classify_by_rules(ev_engaged).vibe, Vibe.STILLNESS)
 
-        ev_trance = TelemetryEvent(app_name=app, window_title=title, dwell_minutes=15.0)
-        self.assertEqual(classify_by_rules(ev_trance).vibe, Vibe.WANDERING)
+        ev_afternoon = TelemetryEvent(app_name=app, window_title=title, dwell_minutes=15.0, hour_of_day=14)
+        self.assertEqual(classify_by_rules(ev_afternoon).vibe, Vibe.AFTERNOON_DRIFT)
 
     def test_idle_dwell_progression_stillness_and_drift(self):
         """
@@ -278,7 +276,7 @@ class TestDwellTimeVibeTransitions(unittest.TestCase):
         self.assertEqual(classify_by_rules(TelemetryEvent(app_name=app_soc, window_title=title_soc, dwell_minutes=2.0)).vibe, Vibe.LOST_IN_SCROLL)
         self.assertEqual(classify_by_rules(TelemetryEvent(app_name=app_soc, window_title=title_soc, dwell_minutes=8.0)).vibe, Vibe.LOST_IN_SCROLL)
         self.assertEqual(classify_by_rules(TelemetryEvent(app_name=app_soc, window_title=title_soc, dwell_minutes=12.0)).vibe, Vibe.LOST_IN_SCROLL)
-        self.assertEqual(classify_by_rules(TelemetryEvent(app_name=app_soc, window_title=title_soc, dwell_minutes=12.1)).vibe, Vibe.WANDERING)
+        self.assertEqual(classify_by_rules(TelemetryEvent(app_name=app_soc, window_title=title_soc, dwell_minutes=12.1)).vibe, Vibe.LOST_IN_SCROLL)
 
         # Work app boundaries
         app_code = "code.exe"

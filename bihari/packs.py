@@ -281,6 +281,17 @@ class LoadedPack:
         entry = self.manifest.get("vibes", {}).get(vibe.value, {})
         return entry.get("contextual_templates", [])
 
+    def get_asset_metadata(self, vibe: Vibe) -> dict[str, dict[str, Any]]:
+        """Return mapping of asset filename -> metadata dict for the given vibe."""
+        entry = self.manifest.get("vibes", {}).get(vibe.value, {})
+        assets = entry.get("assets", [])
+        meta: dict[str, dict[str, Any]] = {}
+        if isinstance(assets, list):
+            for item in assets:
+                if isinstance(item, dict) and item.get("filename"):
+                    meta[str(item["filename"]).lower()] = item
+        return meta
+
 
 # ──────────────────────────────────────────────
 # Hot-Discovery Watcher

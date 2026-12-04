@@ -431,12 +431,10 @@ def search_live_contextual_meme(
 ) -> Optional[Path]:
     """
     Search for a live contextual meme based on active search queries (e.g. ['GTA 6', 'gaming']).
-    Multi-tier strategy:
-      Tier 1: Targeted direct search on Reddit RSS.
-      Tier 2: Instant resilient fetch via meme-api.com if Reddit RSS is rate-limited (429) or empty.
+    Only performs targeted direct search on Reddit RSS (no query-ignoring random fallbacks).
     Downloads fresh candidate images into a local 'live-cache/' directory.
     Strictly excludes any memes present in `seen_ids`, `seen_hashes`, or `recent_memes` to prevent repeats forever.
-    Returns the Path to the image, or None if completely offline.
+    Returns the Path to the image, or None if offline or no targeted match is found.
     """
     candidates = [query] if isinstance(query, str) else query
     valid_candidates = [q.strip() for q in candidates if q and len(q.strip()) >= 2]
@@ -534,76 +532,6 @@ def search_live_contextual_meme(
                                 return save_path
             except Exception as e:
                 logger.debug(f"RSS search failed for '{q_item}' on r/{sub}: {e}")
-
-        # ── Tier 2: Resilient live fetch via meme-api (bypasses Reddit 429) ──
-        logger.debug(f"Reddit RSS unavailable or empty for '{q_item}' — pulling live reaction from r/{target_sub} via API...")
-        try:
-            api_subs = [target_sub]
-            if target_sub != "reactionpics":
-                api_subs.append("reactionpics")
-            if "me_irl" not in api_subs:
-                api_subs.append("me_irl")
-
-            for sub in api_subs:
-                posts = _fetch_from_meme_api(sub, count=15)
-                if not posts:
-                    continue
-
-                random.shuffle(posts)
-                for post in posts:
-                    img_url = post.get("url")
-                    if not img_url:
-                        continue
-                    post_id = post.get("id")
-                    if not post_id or len(str(post_id)) < 3:
-                        post_id = Path(urlparse(img_url).path).stem
-                    if not post_id or len(str(post_id)) < 3:
-                        post_id = hashlib.sha256(img_url.encode("utf-8")).hexdigest()[:12]
-
-                    ext = Path(urlparse(img_url).path).suffix.lower()
-                    if ext not in VALID_IMAGE_EXTENSIONS:
-                        ext = ".jpg"
-                    filename = f"live_{post_id}{ext}"
-                    cid = str(post_id).lower()
-
-                    # Exclude any meme seen before in lifetime history
-                    if seen_ids and (cid in seen_ids or filename.lower() in seen_ids):
-                        continue
-
-                    save_path = cache_dir / filename
-                    if save_path.stem.lower() in recent_stems or save_path.name.lower() in recent_stems:
-                        continue
-
-                    if save_path.exists() and save_path.stat().st_size > 1000:
-                        f_hash = compute_file_hash(save_path)
-                        if seen_hashes and f_hash and f_hash.lower() in seen_hashes:
-                            continue
-                        if seen_ids is not None:
-                            seen_ids.add(cid)
-                            seen_ids.add(filename.lower())
-                        if seen_hashes is not None and f_hash:
-                            seen_hashes.add(f_hash.lower())
-                        logger.info(f"🎯 Reusing cached unshown live reaction: {filename} for '{q_item}'")
-                        return save_path
-
-                    if _download_image(img_url, save_path, timeout=timeout):
-                        f_hash = compute_file_hash(save_path)
-                        if seen_hashes and f_hash and f_hash.lower() in seen_hashes:
-                            try:
-                                save_path.unlink()
-                            except OSError:
-                                pass
-                            continue
-                        if seen_ids is not None:
-                            seen_ids.add(cid)
-                            seen_ids.add(filename.lower())
-                        if seen_hashes is not None and f_hash:
-                            seen_hashes.add(f_hash.lower())
-                        logger.info(f"🎯 Downloaded live visual reaction: {filename} for '{q_item}' (from r/{sub})")
-                        _prune_cache(cache_dir, max_files=60)
-                        return save_path
-        except Exception as e:
-            logger.debug(f"Tier 2 meme-api live fetch failed: {e}")
 
     logger.info(f"No live meme images found for {valid_candidates} across subreddits.")
     return None

@@ -11,6 +11,7 @@ Thread-safety: Uses check_same_thread=False with serialized writes.
 import sqlite3
 import time
 import logging
+import hashlib
 import re
 from pathlib import Path
 from typing import Optional, Union
@@ -18,6 +19,14 @@ from typing import Optional, Union
 from .inference import VibeResult
 
 logger = logging.getLogger(__name__)
+
+
+def _redact_window_title(window_title: str) -> str:
+    """Hash non-empty window titles before SQLite persistence so plaintext titles never linger on disk."""
+    if not window_title or window_title == "HIDDEN_PRIVACY_CONTEXT":
+        return "HIDDEN_PRIVACY_CONTEXT"
+    digest = hashlib.sha256(window_title.encode("utf-8", errors="ignore")).hexdigest()[:12]
+    return f"title_sha256:{digest}"
 
 
 def extract_canonical_id(path_or_name: Union[str, Path]) -> str:
@@ -45,18 +54,27 @@ def extract_canonical_id(path_or_name: Union[str, Path]) -> str:
 class VibeLogger:
     """Persistent vibe history stored in a local SQLite database."""
 
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, retention_days: int = 30):
         """
         Args:
             db_path: Path to the SQLite database file.
                      Parent directories are created if they don't exist.
+            retention_days: Days to retain vibe_log rows (0 = no pruning).
         """
         self.db_path = db_path
+        self.retention_days = retention_days
         db_path.parent.mkdir(parents=True, exist_ok=True)
 
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")  # Better concurrent reads
         self._create_tables()
+        if retention_days > 0:
+            try:
+                cutoff = time.time() - (retention_days * 86400.0)
+                self._conn.execute("DELETE FROM vibe_log WHERE timestamp < ?", (cutoff,))
+                self._conn.commit()
+            except sqlite3.Error as e:
+                logger.debug(f"Failed to prune expired vibe_log rows: {e}")
         logger.info(f"Vibe logger initialized: {db_path}")
 
     def _create_tables(self):
@@ -117,8 +135,12 @@ class VibeLogger:
         """Record that a meme has been shown to prevent repeat sightings forever."""
         try:
             self._conn.execute(
-                "INSERT OR REPLACE INTO seen_memes (meme_id, file_hash, filename, shown_at) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO seen_memes (meme_id, file_hash, filename, shown_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(meme_id) DO UPDATE SET "
+                "file_hash = CASE WHEN excluded.file_hash != '' THEN excluded.file_hash ELSE seen_memes.file_hash END, "
+                "filename = CASE WHEN excluded.filename != '' THEN excluded.filename ELSE seen_memes.filename END, "
+                "shown_at = excluded.shown_at",
                 (meme_id.lower(), file_hash.lower(), filename, time.time()),
             )
             self._conn.commit()
@@ -144,18 +166,21 @@ class VibeLogger:
         result: VibeResult,
         trigger: str,
         meme_shown: str | None = None,
+        meme_file_hash: str = "",
     ):
         """
         Record a classification event.
 
         Args:
             app_name: The active application name.
-            window_title: The sanitized window title.
+            window_title: The sanitized window title (hashed before SQLite persistence).
             result: The VibeResult from the classifier.
             trigger: What triggered this event (window_change, backspace_spike, etc.)
             meme_shown: Filename of the meme shown, or None if no meme was triggered.
+            meme_file_hash: Optional SHA-256 hash of the shown meme.
         """
         try:
+            redacted_title = _redact_window_title(window_title)
             self._conn.execute(
                 "INSERT INTO vibe_log "
                 "(timestamp, app_name, window_title, vibe, confidence, source, trigger_reason, meme_shown) "
@@ -163,7 +188,7 @@ class VibeLogger:
                 (
                     time.time(),
                     app_name,
-                    window_title,
+                    redacted_title,
                     result.vibe.value,
                     result.confidence,
                     result.source,
@@ -173,7 +198,11 @@ class VibeLogger:
             )
             self._conn.commit()
             if meme_shown:
-                self.record_seen_meme(extract_canonical_id(meme_shown), filename=meme_shown)
+                self.record_seen_meme(
+                    extract_canonical_id(meme_shown),
+                    file_hash=meme_file_hash,
+                    filename=meme_shown,
+                )
         except sqlite3.Error as e:
             logger.error(f"Failed to log vibe: {e}")
 

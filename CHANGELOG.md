@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.2.1] - 2026-12-04
+
+### 🎯 Curated Mirror Pack & Semantic Meme Matching
+- **Curated `default.lucidpack` (9.07 MB)**: Replaced the 94.2 MB unvetted Reddit dump with 28 visually vetted, tone-safe reaction assets across all 12 vibes, annotated with continuous VAD coordinates, `mirror_description`, `affect_tags`, `situational_triggers`, and `tone_scores`.
+- **Dual-Space Retrieval & Two-Gate Abstention**: Updated `MemeRetriever` (`bihari/memes.py`) to score candidates via VAD proximity, situational token overlap, and `ONNXBrain` MiniLM embeddings, with Gate 1/Gate 2 abstention and symmetric `INCOMPATIBLE_BORROWING`.
+- **Implicit Feedback Loop**: Wired non-intrusive hover/enlarge vs. rapid `<1s` dismiss signals from `MemeOverlay` to `MemeRetriever.record_feedback()` and `VibeClassifier.adapt_user_vibe()`.
+
+### 🔒 Privacy, Settings UI & Runtime Fixes
+- **Offline-First & OCR/SQLite Hardening**: Defaulted `online_fetch = false`, removed query-ignoring `meme-api.com` fallback, enforced `PrivacyFilter` inside `bihari/ocr.py` on a narrower non-DM ROI, and hashed `window_title` in `vibe_history.db` while preserving `seen_memes.file_hash`.
+- **User Settings UI & Tray Controls**: Added `bihari/settings_ui.py` (`SettingsDialog`), per-user config overrides in `%LOCALAPPDATA%\Vihara\config.toml`, and tray quick-toggle for `Online Fetch` with live hot-reload.
+- **Inference & Stability Fixes**: Fixed `NameError`/`TypeError` crashes in `bihari/__main__.py`, continuous work-session dwell in `DwellTracker`, mouse/scroll activity tracking, hard meeting suppression + `MEETING_RECOVERY`, disabled legacy `LayaBridge` HuggingFace downloads, and restored click-to-enlarge on `MemeOverlay`.
+
 ## [0.2.0] - 2026-10-24
 
 ### 🧠 AI & Semantic Perception Engine

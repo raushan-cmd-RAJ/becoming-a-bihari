@@ -227,7 +227,7 @@ def extract_video_reaction_queries(title: str) -> list[str]:
     if any(k in lower for k in ["clip", "scene", "movie", "film", "cinema", "shawshank", "godfather", "trailer"]):
         return ["intense stare", "mesmerized", "nodding", "jaw drop", "eating popcorn"]
 
-    # Comedy / standup / hilarious podcast storytelling
+    # Comedy / standup / podcast storytelling
     if any(k in lower for k in [
         "joey diaz", "biswa", "kill tony", "comedy", "stand up", "standup",
         "podcast", "funny", "harland", "shane gillis", "jokes", "prank",
@@ -235,38 +235,38 @@ def extract_video_reaction_queries(title: str) -> list[str]:
         "tim dillon", "conan", "chappelle", "norm macdonald", "telling",
         "roast", "stories", "stand-up"
     ]):
-        return ["laughing", "wheezing", "crying laughing", "snicker", "cracking up", "spit take"]
+        return ["amused smile", "quiet laugh", "nodding along", "light grin"]
 
-    # Mind-bending / existential / philosophy / civilization collapse / mysteries / deep podcasts
+    # Existential / philosophy / mysteries / deep podcasts
     if any(k in lower for k in [
         "chilling", "jared diamond", "mystery", "conspiracy", "universe",
         "quantum", "aliens", "ancient", "collapse", "dark truth", "psychology",
         "existential", "philosophy", "deep dive", "joe rogan", "rogan", "lex fridman",
         "huberman", "unexplained", "documentary"
     ]):
-        return ["galaxy brain", "existential stare", "thinking monkey", "staring ceiling", "shocked dog", "contemplating", "jaw drop"]
+        return ["deep contemplation", "existential stare", "quiet reflection", "staring ceiling", "pondering"]
 
-    # Expose / drama / scam / controversy / investigative
+    # Investigative / drama / controversy
     if any(k in lower for k in ["exposed", "scam", "drama", "controversy", "secret", "truth", "arrested", "lawsuit", "dhruv rathee", "investigation"]):
-        return ["eating popcorn", "side eye", "intense stare", "shocked cat", "double take"]
+        return ["steady gaze", "side eye", "intense stare", "double take"]
 
     # Serene / travel / nature / food / vlog / relaxing
     if any(k in lower for k in ["windermere", "lake", "travel", "vlog", "cabin", "tropics", "nature", "cooking", "recipe", "tour", "magic", "peaceful", "island"]):
-        return ["mesmerized", "daydreaming", "peaceful cat", "blank stare"]
+        return ["mesmerized", "daydreaming", "calm stillness", "blank stare"]
 
     # Tech / tutorials / coding / science
     if any(k in lower for k in ["tutorial", "how to", "guide", "code", "programming", "python", "review", "explained", "science"]):
-        return ["taking notes", "confused math", "nodding", "overwhelmed"]
+        return ["taking notes", "focused study", "nodding", "overwhelmed"]
 
     # Gaming
     if any(k in lower for k in ["minecraft", "gta", "gameplay", "speedrun", "playthrough", "game"]):
-        return ["gamer intense", "screaming", "jaw drop", "celebrating"]
+        return ["focused concentration", "wide eyes", "intense focus"]
 
     # General video watching reaction pool
     return [
-        "eating popcorn", "side eye", "monkey puppet looking away",
-        "jaw drop", "double take", "cat staring", "speechless",
-        "mesmerized", "daydreaming", "staring into soul"
+        "absorbed gaze", "side eye", "blank stare",
+        "double take", "speechless", "quiet pause",
+        "mesmerized", "daydreaming", "staring into soul",
     ]
 
 
