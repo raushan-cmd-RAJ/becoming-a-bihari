@@ -385,38 +385,29 @@ class AdversarialEmpiricalChallenger(unittest.TestCase):
         self.assertTrue(single_strict["classified_flow"])
         self.assertTrue(single_strict["main_suppressed"])
 
-        # Boundary checks:
-        # 1. speed == 49 (< 50):
-        # In classify_by_rules: speed=49, bs=0.079 matches rule 703 (speed > 25, bs < 0.08)!
-        # So it is classified as FLOW_STATE even at speed=49!
-        # In bihari/__main__.py: speed=49 > 40, bs=0.079 < 0.10 -> SUPPRESSED!
-        # Thus, popups are suppressed at 49 WPM, violating the >50 requirement!
+        # Strict boundary checks enforced by is_flow_gate_suppressed():
+        # 1. speed == 49 (< 50): must NOT suppress
         speed_49_cases = [r for r in results_matrix if r["speed"] == 49 and r["bs_rate"] == 0.079]
         for c in speed_49_cases:
-            self.assertTrue(
+            self.assertFalse(
                 c["main_suppressed"],
-                "Observation: bihari/__main__.py suppresses at speed 49 because threshold is >40 instead of >50"
+                "is_flow_gate_suppressed must not suppress at speed 49 (< 50)"
             )
 
-        # 2. bs_rate == 0.081 (>= 0.08):
-        # In classify_by_rules: speed=51, bs=0.081 matches rule 698 (speed > 50, bs < 0.12)!
-        # In bihari/__main__.py: speed=51 > 40, bs=0.081 < 0.10 -> SUPPRESSED!
-        # Thus, popups are suppressed at 8.1% backspace rate, violating the <8% requirement!
+        # 2. bs_rate == 0.081 (>= 0.08): must NOT suppress
         bs_081_cases = [r for r in results_matrix if r["speed"] == 51 and r["bs_rate"] == 0.081]
         for c in bs_081_cases:
-            self.assertTrue(
+            self.assertFalse(
                 c["main_suppressed"],
-                "Observation: bihari/__main__.py suppresses at bs_rate 0.081 because threshold is <0.10 instead of <0.08"
+                "is_flow_gate_suppressed must not suppress at bs_rate 0.081 (>= 0.08)"
             )
 
-        # 3. dwell == 9.9 (< 10.0 min):
-        # In bihari/__main__.py: dwell_minutes is NOT checked at all!
-        # Thus, popups are suppressed at dwell 9.9 min (and even 0.0 min), violating the >=10 min requirement!
+        # 3. dwell == 9.9 (< 10.0 min): must NOT suppress
         dwell_99_cases = [r for r in results_matrix if r["dwell"] == 9.9 and r["speed"] == 51 and r["bs_rate"] == 0.079]
         for c in dwell_99_cases:
-            self.assertTrue(
+            self.assertFalse(
                 c["main_suppressed"],
-                "Observation: bihari/__main__.py suppresses at dwell 9.9 min because dwell_minutes is omitted from guardrail"
+                "is_flow_gate_suppressed must not suppress at dwell 9.9 (< 10.0 min)"
             )
 
     # ─────────────────────────────────────────────────────────────
